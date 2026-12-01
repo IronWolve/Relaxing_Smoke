@@ -1,0 +1,19 @@
+# Deny everything. Allow each approved source path explicitly (one line per file).
+*
+!*/
+!/.gitignore
+!/NOTICE
+!/Cargo.toml
+!/Cargo.lock
+!/crates/settings/Cargo.toml
+!/crates/settings/src/lib.rs
+!/crates/sim/Cargo.toml
+!/crates/sim/src/lib.rs
+!/crates/app/Cargo.toml
+!/crates/app/src/main.rs
+!/crates/capture/Cargo.toml
+!/crates/capture/src/main.rs
+# Private material never enters git, whatever the allowlist above says.
+*.tests.rs
+tests/
+fixtures/

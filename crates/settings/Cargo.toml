@@ -1,0 +1,12 @@
+[package]
+name = "smoke-settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Switches on the private tests kept beside the sources (never in git).
+private-tests = []
+
+[dependencies]

@@ -1,0 +1,15 @@
+[package]
+name = "smoke-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Switches on the private tests kept beside the sources (never in git).
+private-tests = []
+
+[dependencies]
+smoke-settings.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true

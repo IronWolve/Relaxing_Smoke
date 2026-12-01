@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/settings", "crates/sim", "crates/app", "crates/capture"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Exact pins; reasons for any older pin go in the plan. Checked 2026-12-01.
+[workspace.dependencies]
+smoke-settings = { path = "crates/settings" }
+smoke-sim = { path = "crates/sim" }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "metal", "wgsl"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland"] }
+egui = { version = "=0.38.0", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+pollster = "=1.0.3"
+
+[profile.release]
+debug = false
