@@ -59,13 +59,21 @@ fn diffuse_and_cool(initial: vec4f, field: texture_2d<f32>, departure: vec2f, y:
     let source_y = p[1].x;
     let cooling = p[1].w;
     var transported = initial;
-    if diffusion > 0.0 {
-        let taps = stencil(departure, texel_size(field) * 2.5);
+    let height_maturity = smoothstep(source_y + 0.02, source_y + 0.24, y);
+    var maturity = height_maturity;
+    if p[2].y > 0.0 {
+        let presence = smoothstep(0.002, 0.075, initial.r);
+        let freshness = clamp(initial.b / max(initial.r, 0.0005), 0.0, 1.0);
+        let carried = smoothstep(0.06, 0.52, 1.0 - freshness);
+        maturity = mix(height_maturity, max(height_maturity, carried), p[2].y * presence);
+    }
+    if diffusion > 0.0 && maturity > 0.0 {
+        let scale = select(1.0, p[2].z, p[2].z > 0.0);
+        let taps = stencil(departure, texel_size(field) * (2.5 * scale));
         var neighborhood = read_linear(field, taps.right);
         neighborhood += read_linear(field, taps.left);
         neighborhood += read_linear(field, taps.top);
         neighborhood += read_linear(field, taps.bottom);
-        let maturity = smoothstep(source_y + 0.02, source_y + 0.24, y);
         let weight = clamp(diffusion * maturity * dt, 0.0, 0.12);
         transported = mix(transported, neighborhood * 0.25, weight);
     }

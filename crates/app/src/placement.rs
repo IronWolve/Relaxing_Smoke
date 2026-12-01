@@ -103,10 +103,11 @@ impl Placement {
         let origin = monitor.position();
         let offset = [position.x - origin.x, position.y - origin.y];
         let size = [size.width, size.height];
-        if self.offset != offset || self.size != size || self.monitor.is_none() {
+        let monitor_name = monitor.name();
+        if self.offset != offset || self.size != size || self.monitor != monitor_name {
             self.offset = offset;
             self.size = size;
-            self.monitor = monitor.name();
+            self.monitor = monitor_name;
         }
     }
 }

@@ -37,7 +37,11 @@ fn room_air(point: vec2f, time: f32) -> vec2f {
         irregular_air += air_cell(point + vec2f(-0.29, 0.33), time,
             vec2f(29.3, 25.1 * frequency), vec2f(0.053, -0.017)) * 0.52;
     }
-    let pulse = 0.72 + 0.28 * sin(time * 0.031 + sin(time * 0.013) * 1.9);
+    let pulse = select(
+        0.72 + 0.28 * sin(time * 0.031 + sin(time * 0.013) * 1.9),
+        p[6].x,
+        p[5].z > 0.5,
+    );
     air += irregular_air * randomness * pulse * mix(0.18, 1.15, breakup);
     return air * vec2f(p[2].w, p[3].x);
 }
@@ -48,20 +52,27 @@ fn apply_draft(initial: vec2f, point: vec2f, uv_y: f32, maturity: f32) -> vec2f 
     let air_strength = p[1].z;
     let randomness = p[2].y;
     var velocity = initial;
-    // The feeder feels a little of the draft while mature smoke feels it fully.
-    var breeze = sin(time * 0.085 + 0.82
-        + sin(time * 0.021 + 1.7) * (0.46 + randomness * 0.72));
-    breeze += sin(time * -0.037 + 2.35) * (0.16 + randomness * 0.34);
+    var breeze = p[6].y;
+    if p[5].z <= 0.5 {
+        breeze = sin(time * 0.085 + 0.82
+            + sin(time * 0.021 + 1.7) * (0.46 + randomness * 0.72));
+        breeze += sin(time * -0.037 + 2.35) * (0.16 + randomness * 0.34);
+        breeze += p[4].z * 1.35;
+    }
     breeze += sin(uv_y * 5.1 + time * 0.029 + 4.2) * randomness * 0.20 * maturity;
-    breeze += p[4].z * 1.35;
     velocity.x += breeze * p[4].y * dt * mix(0.035, 1.0, maturity);
 
     var draft = sin(time * 0.043 + point.x * 4.3 + point.y * 3.1 + 2.4);
     draft += sin(time * -0.031 + point.x * 7.3 + point.y * 5.1 + 1.2) * 0.42;
     velocity.y += draft * p[3].w * air_strength * dt * 0.32;
-    var sweep = sin(time * 0.19 + sin(time * 0.071) * 0.83 + 0.7);
-    sweep += sin(time * -0.053 + 2.1) * 0.24;
-    velocity.x += sweep * p[4].x * air_strength * dt * 0.004;
+    if p[4].x != 0.0 {
+        var sweep = p[6].z;
+        if p[5].z <= 0.5 {
+            sweep = sin(time * 0.19 + sin(time * 0.071) * 0.83 + 0.7);
+            sweep += sin(time * -0.053 + 2.1) * 0.24;
+        }
+        velocity.x += sweep * p[4].x * air_strength * dt * 0.004;
+    }
     return velocity;
 }
 
@@ -104,10 +115,13 @@ fn fs(vertex: Vertex) -> @location(0) vec4f {
     let height_young = 1.0 - smoothstep(0.09, 0.25, rise);
     let thermal_young = 1.0 - smoothstep(0.10, 0.58, carried_maturity);
     let young = mix(height_young, thermal_young, material_blend);
-    var source_drift = sin(time * 0.12 + sin(time * 0.043) * 1.3 + 0.9);
-    source_drift += randomness * (
-        sin(time * 0.071 + 2.3) * 0.34 + sin(time * 0.019 + 4.1) * 0.20
-    );
+    var source_drift = p[6].w;
+    if p[5].z <= 0.5 {
+        source_drift = sin(time * 0.12 + sin(time * 0.043) * 1.3 + 0.9);
+        source_drift += randomness * (
+            sin(time * 0.071 + 2.3) * 0.34 + sin(time * 0.019 + 4.1) * 0.20
+        );
+    }
     velocity.x += source_drift * density * p[0].w * dt * 0.025 * young;
     let thermal_lift = mix(1.0, mix(1.0 - p[5].y, 1.0, freshness), material_blend);
     velocity.y += density * p[0].z * p[3].z * dt * thermal_lift;

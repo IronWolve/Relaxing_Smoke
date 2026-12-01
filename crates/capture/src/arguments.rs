@@ -5,9 +5,11 @@ use smoke_settings::{Settings, SimulationOptions};
 use wgpu::Backends;
 
 pub const HELP: &str = "Usage: smoke-capture --output FILE.png [--size 1280x720] [--seconds 4,8,14]
-    --strict-original        Use the original display reconstruction
+    --strict-original        Use the original display reconstruction and solver
+    --classic                Use the phase-one solver with cubic display
+    --quality standard|fine|ultra  Choose simulation grid quality
     --black-background       Composite smoke onto black
-    --transparent-background    Save smoke as straight-alpha PNG
+    --transparent-background Save smoke as straight-alpha PNG
     --backend vulkan|dx12|metal  Choose a graphics backend
     --NAME VALUE             Apply a setting or simulation override";
 
@@ -46,27 +48,12 @@ impl Arguments {
             let (name, inline) = option
                 .split_once('=')
                 .map_or((option, None), |(key, value)| (key, Some(value)));
-            if inline.is_none() && name == "output" {
+            if inline.is_none() && matches!(name, "output" | "out") {
                 result.output = PathBuf::from(args.next().ok_or("--output needs a path")?);
                 continue;
             }
-            let value = match (name, inline) {
-                (_, Some(value)) => OsString::from(value),
-                (
-                    "strict-original"
-                    | "black-background"
-                    | "transparent-background"
-                    | "motion-interpolation",
-                    None,
-                ) => OsString::from("true"),
-                _ => args
-                    .next()
-                    .ok_or_else(|| format!("--{name} needs a value"))?,
-            };
-            let value = value
-                .to_str()
-                .ok_or_else(|| format!("invalid text for --{name}"))?;
-            result.apply(name, value)?;
+            let value = next_option_value(name, inline, &mut args)?;
+            result.apply(name, &value)?;
         }
 
         if result.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
@@ -80,9 +67,9 @@ impl Arguments {
 
     fn apply(&mut self, name: &str, value: &str) -> Result<(), String> {
         match name {
-            "output" => self.output = PathBuf::from(value),
+            "output" | "out" => self.output = PathBuf::from(value),
             "size" => self.size = size(value)?,
-            "seconds" => self.frames = frames(value)?,
+            "seconds" | "simto" => self.frames = frames(value)?,
             "backend" => {
                 self.backend = Some(match value {
                     "vulkan" => Backends::VULKAN,
@@ -106,6 +93,43 @@ impl Arguments {
         name.push(format!("-{frame:04}.png"));
         self.output.with_file_name(name)
     }
+}
+
+fn next_option_value<I: Iterator<Item = OsString>>(
+    name: &str,
+    inline: Option<&str>,
+    args: &mut std::iter::Peekable<I>,
+) -> Result<String, String> {
+    let flag_default = matches!(
+        name,
+        "strict-original"
+            | "black-background"
+            | "black"
+            | "transparent-background"
+            | "motion-interpolation"
+            | "classic"
+            | "enhanced"
+            | "backdrop-blur"
+    );
+    let raw = match (inline, flag_default) {
+        (Some(value), _) => OsString::from(value),
+        (None, true) => {
+            if args
+                .peek()
+                .and_then(|next| next.to_str())
+                .is_some_and(|next| !next.starts_with("--"))
+            {
+                args.next().unwrap_or_default()
+            } else {
+                OsString::from("true")
+            }
+        }
+        (None, false) => args
+            .next()
+            .ok_or_else(|| format!("--{name} needs a value"))?,
+    };
+    raw.into_string()
+        .map_err(|_| format!("invalid text for --{name}"))
 }
 
 fn size(value: &str) -> Result<[u32; 2], String> {

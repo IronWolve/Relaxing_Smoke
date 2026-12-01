@@ -1,113 +1,63 @@
 use egui::{
-    Align, Align2, Area, Color32, Context, CursorIcon, FontId, Id, Label, Order, Rect, RichText,
-    Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Align2, Area, Context, CursorIcon, FontId, Id, Order, Rect, RichText, ScrollArea, Sense,
+    Ui, UiBuilder, pos2, vec2,
 };
-use smoke_settings::Settings;
+use smoke_settings::{PRESETS, Quality, Settings, SimulationOptions};
+use smoke_sim::Diagnostics;
 
+use crate::diagnostics;
 use crate::icons::{Icon, button};
-use crate::theme::{
-    ACCENT, FPS, HIGHLIGHT, TEXT, VALUE, VERSION, focus_ring, heading_family, panel_frame,
-};
-
-#[derive(Default)]
-pub(crate) struct ToolbarAction {
-    pub pause: bool,
-    pub restart: bool,
-    pub controls: bool,
-    pub fullscreen: bool,
-}
-
-pub(crate) fn toolbar(
-    context: &Context,
-    rect: Rect,
-    opacity: f32,
-    paused: bool,
-    expanded: bool,
-    fullscreen: bool,
-) -> ToolbarAction {
-    let margin = if rect.width() <= 560.0 { 10.0 } else { 16.0 };
-    let position = rect.right_top() + vec2(-margin, margin);
-    Area::new(Id::unique("toolbar"))
-        .fixed_pos(position)
-        .pivot(Align2::RIGHT_TOP)
-        .order(Order::Foreground)
-        .default_size(vec2(174.0, 48.0))
-        .interactable(opacity == 1.0)
-        .show(context, |ui| {
-            ui.set_opacity(opacity);
-            panel_frame(false)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                    ui.horizontal(|ui| toolbar_buttons(ui, paused, expanded, fullscreen))
-                        .inner
-                })
-                .inner
-        })
-        .inner
-}
-
-fn toolbar_buttons(ui: &mut Ui, paused: bool, expanded: bool, fullscreen: bool) -> ToolbarAction {
-    let (pause, pause_label) = if paused {
-        (Icon::Play, "Resume smoke")
-    } else {
-        (Icon::Pause, "Pause smoke")
-    };
-    let (mode, mode_label, mode_tip) = if fullscreen {
-        (Icon::ExitFullscreen, "Exit fullscreen", "Exit fullscreen")
-    } else {
-        (Icon::EnterFullscreen, "Enter fullscreen", "Fullscreen")
-    };
-    ToolbarAction {
-        pause: button(ui, pause, pause_label, pause_label, Some(paused), 36.0).clicked(),
-        restart: button(
-            ui,
-            Icon::Restart,
-            "Restart smoke",
-            "Restart smoke",
-            None,
-            36.0,
-        )
-        .clicked(),
-        controls: button(
-            ui,
-            Icon::Controls,
-            "Open appearance controls",
-            "Appearance controls",
-            Some(expanded),
-            36.0,
-        )
-        .clicked(),
-        fullscreen: button(ui, mode, mode_label, mode_tip, None, 36.0).clicked(),
-    }
-}
+use crate::pacing::Pacing;
+use crate::theme::{FPS, TEXT, VALUE, VERSION, heading_family, panel_frame};
+use crate::widgets::{divider, format_fps, pill, slider, toggle};
 
 #[derive(Default)]
 pub(crate) struct PanelAction {
     pub close: bool,
     pub reset: bool,
+    pub reset_source: bool,
+    pub reset_room: bool,
     pub editing: bool,
     pub vsync_changed: bool,
+    pub options_changed: bool,
+}
+
+pub(crate) struct PanelOutput {
+    pub action: PanelAction,
+    pub rect: Rect,
+}
+
+pub(crate) struct PanelState<'a> {
+    pub pacing: &'a Pacing,
+    pub diagnostics: Option<Diagnostics>,
+    pub present_label: &'a str,
+    pub show_diagnostics: &'a mut bool,
+    pub settings: &'a mut Settings,
+    pub options: &'a mut SimulationOptions,
+    pub vsync: &'a mut bool,
+    pub can_disable_vsync: bool,
+    pub custom_source: bool,
+    pub custom_room: bool,
 }
 
 pub(crate) fn panel(
     context: &Context,
     rect: Rect,
     opacity: f32,
-    fps: u32,
-    settings: &mut Settings,
-    vsync: &mut bool,
-    can_disable_vsync: bool,
-) -> PanelAction {
+    state: PanelState<'_>,
+) -> PanelOutput {
+    let blurred = state.options.backdrop_blur && !state.options.strict_original;
     let (position, pivot, width, height) = panel_layout(rect);
-    Area::new(Id::unique("appearance"))
+    let response = Area::new(Id::unique("appearance"))
         .fixed_pos(position)
         .pivot(pivot)
         .order(Order::Foreground)
+        .fade_in(false)
         .default_size(vec2(width, height))
-        .interactable(opacity == 1.0)
+        .interactable(opacity > 0.05)
         .show(context, |ui| {
             ui.set_opacity(opacity);
-            panel_frame(true)
+            panel_frame(true, blurred)
                 .show(ui, |ui| {
                     ui.set_width(width - 34.0);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -116,25 +66,38 @@ pub(crate) fn panel(
                         .auto_shrink([false, true])
                         .max_height((height - 34.0).max(1.0))
                         .show(ui, |ui| {
-                            let close = heading(ui, fps);
-                            ui.add_space(12.0);
-                            let editing = controls(ui, settings);
-                            ui.add_space(10.0);
-                            let vsync_changed =
-                                toggle(ui, "Vsync", vsync, can_disable_vsync).changed();
-                            let reset = ui.button("Reset to defaults").clicked();
-                            PanelAction {
-                                close,
-                                reset,
-                                editing,
-                                vsync_changed,
-                            }
+                            ui.set_width((width - 42.0).max(1.0));
+                            panel_body(ui, state)
                         })
                         .inner
                 })
                 .inner
-        })
-        .inner
+        });
+    PanelOutput {
+        action: response.inner,
+        rect: response.response.rect,
+    }
+}
+
+fn panel_body(ui: &mut Ui, state: PanelState<'_>) -> PanelAction {
+    let (close, toggle_diag) = heading(ui, state.pacing.fps(), *state.show_diagnostics);
+    if toggle_diag {
+        *state.show_diagnostics = !*state.show_diagnostics;
+    }
+    ui.add_space(8.0);
+    if *state.show_diagnostics {
+        diagnostics::show(ui, state.pacing, state.diagnostics, state.present_label);
+    }
+    preset_bar(ui, state.settings);
+    ui.add_space(6.0);
+    let mut action = PanelAction {
+        close,
+        editing: controls(ui, state.settings),
+        ..PanelAction::default()
+    };
+    divider(ui);
+    engine_section(ui, state, &mut action);
+    action
 }
 
 fn panel_layout(rect: Rect) -> (egui::Pos2, Align2, f32, f32) {
@@ -155,7 +118,7 @@ fn panel_layout(rect: Rect) -> (egui::Pos2, Align2, f32, f32) {
     }
 }
 
-fn heading(ui: &mut Ui, fps: u32) -> bool {
+fn heading(ui: &mut Ui, fps: Option<u32>, diag_open: bool) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let center = rect.center().y;
     let title_font = FontId::new(21.0, heading_family(ui.ctx()));
@@ -173,20 +136,33 @@ fn heading(ui: &mut Ui, fps: u32) -> bool {
         FontId::proportional(11.0),
         VERSION,
     );
+    let mut fps_buf = [0_u8; 16];
+    let fps_text = match fps {
+        Some(val) => format_fps(&mut fps_buf, val),
+        None => "-- fps",
+    };
+    let fps_rect = Rect::from_min_max(
+        pos2(rect.right() - 96.0, center - 12.0),
+        pos2(rect.right() - 38.0, center + 12.0),
+    );
+    let fps_resp = ui
+        .interact(fps_rect, ui.scope_id().with("fps-toggle"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Toggle frame timing");
     ui.painter().text(
         pos2(rect.right() - 42.0, center),
         Align2::RIGHT_CENTER,
-        format!("{fps} fps"),
+        fps_text,
         FontId::proportional(11.0),
-        FPS,
+        if diag_open || fps_resp.hovered() { TEXT } else { FPS },
     );
-    let close = Rect::from_center_size(pos2(rect.right() - 16.0, center), vec2(32.0, 32.0));
+    let close_rect = Rect::from_center_size(pos2(rect.right() - 16.0, center), vec2(32.0, 32.0));
     let mut child = ui.new_child(
         UiBuilder::new()
-            .max_rect(close)
+            .max_rect(close_rect)
             .layout(egui::Layout::top_down(Align::Min)),
     );
-    button(
+    let closed = button(
         &mut child,
         Icon::Close,
         "Close appearance controls",
@@ -194,7 +170,20 @@ fn heading(ui: &mut Ui, fps: u32) -> bool {
         None,
         32.0,
     )
-    .clicked()
+    .clicked();
+    (closed, fps_resp.clicked())
+}
+
+fn preset_bar(ui: &mut Ui, settings: &mut Settings) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for preset in PRESETS {
+            let active = *settings == preset.settings;
+            if pill(ui, preset.name, active).clicked() {
+                *settings = preset.settings;
+            }
+        }
+    });
 }
 
 fn controls(ui: &mut Ui, settings: &mut Settings) -> bool {
@@ -218,11 +207,7 @@ fn controls(ui: &mut Ui, settings: &mut Settings) -> bool {
         editing |= slider(ui, label, value, 0.0);
     }
     editing |= toggle(ui, "Open edges", &mut settings.open_edges, true).has_focus();
-    ui.add_space(4.0);
-    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter()
-        .hline(line.x_range(), line.center().y, Stroke::new(1.0, HIGHLIGHT));
-    ui.add_space(6.0);
+    divider(ui);
     for (label, value, min) in [
         ("Thickness", &mut settings.thickness, 15.0),
         ("Body", &mut settings.density, 30.0),
@@ -236,133 +221,50 @@ fn controls(ui: &mut Ui, settings: &mut Settings) -> bool {
     editing
 }
 
-pub(crate) fn normalize(settings: &mut Settings) {
-    use smoke_settings::CONTROL_NAMES;
+fn engine_section(ui: &mut Ui, state: PanelState<'_>, action: &mut PanelAction) {
+    let strict = state.options.strict_original;
+    let enh = toggle(ui, "Enhanced solver", &mut state.options.enhanced, !strict);
+    action.options_changed |= enh.changed();
+    action.editing |= enh.has_focus();
+    if !state.options.transparent_background {
+        let blk = toggle(ui, "Black backdrop", &mut state.options.black_background, true);
+        action.options_changed |= blk.changed();
+        action.editing |= blk.has_focus();
+    }
+    let vs = toggle(ui, "Vsync", state.vsync, state.can_disable_vsync);
+    action.vsync_changed = vs.changed();
+    action.editing |= vs.has_focus();
 
-    for name in CONTROL_NAMES {
-        if let Some(value) = settings.value(name) {
-            let minimum: f32 = match name {
-                "thickness" => 0.15,
-                "density" => 0.30,
-                "roomlight" => 0.35,
-                _ => 0.0,
-            };
-            let normalized = ((value * 100.0).round() / 100.0).max(minimum);
-            let _ = settings.apply_override(name, &normalized.to_string());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+        ui.label(RichText::new("Quality").size(12.0).color(TEXT));
+        ui.add_space(8.0);
+        for level in Quality::ALL {
+            let active = state.options.quality == level;
+            if !strict && pill(ui, level.label(), active).clicked() && !active {
+                state.options.quality = level;
+                action.options_changed = true;
+            }
         }
-    }
-}
-
-fn slider(ui: &mut Ui, text: &str, value: &mut f32, minimum: f64) -> bool {
-    ui.add_space(9.0);
-    let width = ui.available_width();
-    let (label_rect, _) = ui.allocate_exact_size(vec2(width, 12.0), Sense::hover());
-    let mut label_ui = ui.new_child(
-        UiBuilder::new()
-            .max_rect(label_rect)
-            .layout(egui::Layout::left_to_right(Align::Center)),
+    });
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let reset_btn = ui.button("Reset to defaults");
+        action.reset = reset_btn.clicked();
+        action.editing |= reset_btn.has_focus();
+        if state.custom_source && ui.button("Reset source").clicked() {
+            action.reset_source = true;
+        }
+        if state.custom_room && ui.button("Default room").clicked() {
+            action.reset_room = true;
+        }
+    });
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new("Shift+drag scene to place source • Drop image for room")
+            .size(10.5)
+            .color(VALUE),
     );
-    let label = label_ui.add(Label::new(RichText::new(text).size(12.0)).sense(Sense::CLICK));
-    ui.add_space(7.0);
-    let mut percent = (f64::from(*value) * 100.0).round();
-    let response = ui
-        .scope(|ui| {
-            let spacing = ui.spacing_mut();
-            spacing.slider_width = width;
-            spacing.interact_size.y = 18.0;
-            ui.set_opacity(0.0);
-            ui.add(
-                Slider::new(&mut percent, minimum..=100.0)
-                    .show_value(false)
-                    .step_by(1.0)
-                    .smart_aim(false),
-            )
-        })
-        .inner
-        .labelled_by(label.id)
-        .on_hover_cursor(CursorIcon::PointingHand);
-    if response.changed() {
-        *value = percent as f32 / 100.0;
-    }
-    ui.painter().text(
-        label_rect.right_center(),
-        Align2::RIGHT_CENTER,
-        format!("{percent:.0}"),
-        FontId::proportional(12.0),
-        VALUE,
-    );
-    if label.clicked() {
-        response.request_focus();
-    }
-    draw_slider(
-        ui,
-        response.rect,
-        ((percent - minimum) / (100.0 - minimum)) as f32,
-    );
-    focus_ring(ui, &response, 4);
-    ui.add_space(9.0);
-    response.has_focus()
-}
-
-fn draw_slider(ui: &Ui, rect: Rect, fraction: f32) {
-    let radius = rect.height() / 2.5;
-    let center = pos2(
-        rect.left() + radius + fraction * (rect.width() - 2.0 * radius),
-        rect.center().y,
-    );
-    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
-    ui.painter()
-        .rect_filled(rail, 2, Color32::from_white_alpha(46));
-    ui.painter().rect_filled(
-        Rect::from_min_max(rail.min, pos2(center.x, rail.max.y)),
-        2,
-        ACCENT,
-    );
-    ui.painter().circle_filled(center, radius, ACCENT);
-}
-
-fn toggle(ui: &mut Ui, label: &str, checked: &mut bool, enabled: bool) -> egui::Response {
-    let (rect, mut response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 38.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    if response.clicked() {
-        *checked = !*checked;
-        response.mark_changed();
-    }
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, *checked, label));
-    ui.painter().text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        if enabled { TEXT } else { VALUE },
-    );
-    let check = Rect::from_center_size(rect.right_center() - vec2(9.0, 0.0), vec2(18.0, 18.0));
-    if *checked {
-        ui.painter()
-            .rect_filled(check, 3, if enabled { ACCENT } else { VALUE });
-        let c = check.center();
-        ui.painter().add(egui::Shape::line(
-            vec![
-                c + vec2(-4.0, 0.0),
-                c + vec2(-1.0, 3.0),
-                c + vec2(5.0, -4.0),
-            ],
-            Stroke::new(1.8, Color32::from_rgb(18, 16, 14)),
-        ));
-    } else {
-        ui.painter()
-            .rect_stroke(check, 3, Stroke::new(1.0, VALUE), StrokeKind::Inside);
-    }
-    focus_ring(ui, &response, 4);
-    if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response.on_hover_text("The display only supports Vsync")
-    }
 }

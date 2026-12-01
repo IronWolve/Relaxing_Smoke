@@ -17,13 +17,17 @@
 !/crates/app/assets/room.jpg
 !/crates/app/src/app.rs
 !/crates/app/src/controls.rs
+!/crates/app/src/diagnostics.rs
 !/crates/app/src/icons.rs
+!/crates/app/src/input.rs
 !/crates/app/src/launch.rs
 !/crates/app/src/pacing.rs
 !/crates/app/src/placement.rs
 !/crates/app/src/profile.rs
 !/crates/app/src/scene.rs
 !/crates/app/src/theme.rs
+!/crates/app/src/toolbar.rs
+!/crates/app/src/widgets.rs
 !/crates/capture/src/arguments.rs
 !/crates/capture/src/capture.rs
 !/crates/settings/src/controls.rs
@@ -35,6 +39,8 @@
 !/crates/sim/src/parameters.rs
 !/crates/sim/src/room.rs
 !/crates/sim/src/shaders/advection.wgsl
+!/crates/sim/src/shaders/backdrop.wgsl
+!/crates/sim/src/shaders/broad.wgsl
 !/crates/sim/src/shaders/buoyancy.wgsl
 !/crates/sim/src/shaders/clear.wgsl
 !/crates/sim/src/shaders/common.wgsl
@@ -48,6 +54,7 @@
 !/crates/sim/src/shaders/splat.wgsl
 !/crates/sim/src/shaders/vorticity.wgsl
 !/crates/sim/src/simulation.rs
+!/crates/sim/src/step.rs
 # Private material never enters git, whatever the allowlist above says.
 *.tests.rs
 tests/

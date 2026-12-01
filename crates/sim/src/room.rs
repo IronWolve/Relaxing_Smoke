@@ -1,8 +1,12 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use wgpu::{
     Device, Extent3d, Origin3d, Queue, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
+
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 pub struct RoomImage {
     pub width: u32,
@@ -13,6 +17,7 @@ pub struct RoomImage {
 pub(crate) struct Room {
     pub(crate) texture: TextureView,
     pub(crate) size: [u32; 2],
+    pub(crate) revision: u64,
 }
 
 impl Room {
@@ -64,6 +69,7 @@ impl Room {
         Self {
             texture: texture.create_view(&TextureViewDescriptor::default()),
             size,
+            revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
         }
     }
 }

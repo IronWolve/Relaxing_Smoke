@@ -13,7 +13,6 @@ pub(crate) const FPS: Color32 = Color32::from_rgba_unmultiplied_const(246, 242, 
 
 pub(crate) fn configure(context: &Context) {
     context.set_theme(Theme::Dark);
-    context.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
     context.style_mut_of(Theme::Dark, |style| {
         style.visuals.override_text_color = Some(TEXT);
     });
@@ -71,11 +70,12 @@ fn windows_fonts(context: &Context) {
     context.set_fonts(fonts);
 }
 
-pub(crate) fn panel_frame(settings: bool) -> Frame {
-    let (padding, opacity, offset, blur, shade) = if settings {
-        (16, 209, 18, 44, 82)
-    } else {
-        (5, 173, 8, 30, 61)
+pub(crate) fn panel_frame(settings: bool, blurred: bool) -> Frame {
+    let (padding, opacity, offset, blur, shade) = match (settings, blurred) {
+        (true, true) => (16, 184, 18, 44, 82),
+        (true, false) => (16, 209, 18, 44, 82),
+        (false, true) => (5, 148, 8, 30, 61),
+        (false, false) => (5, 173, 8, 30, 61),
     };
     Frame::new()
         .inner_margin(padding)

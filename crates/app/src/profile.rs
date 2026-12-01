@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use smoke_settings::{CONTROL_NAMES, Settings};
+use smoke_settings::{CONTROL_NAMES, Quality, Settings};
 
 use crate::placement::Placement;
 
@@ -17,6 +17,8 @@ pub(crate) struct Profile {
     pub placement: Placement,
     pub fullscreen: bool,
     pub vsync: bool,
+    pub enhanced: bool,
+    pub quality: Quality,
 }
 
 impl Default for Profile {
@@ -26,6 +28,8 @@ impl Default for Profile {
             placement: Placement::default(),
             fullscreen: false,
             vsync: true,
+            enhanced: true,
+            quality: Quality::Standard,
         }
     }
 }
@@ -48,6 +52,8 @@ impl Profile {
             match name {
                 "fullscreen" => profile.fullscreen = value.parse().unwrap_or(profile.fullscreen),
                 "vsync" => profile.vsync = value.parse().unwrap_or(profile.vsync),
+                "enhanced" => profile.enhanced = value.parse().unwrap_or(profile.enhanced),
+                "quality" => profile.quality = Quality::parse(value).unwrap_or(profile.quality),
                 _ if profile.placement.read(name, value) => (),
                 _ => {
                     let _ = profile.settings.apply_override(name, value);
@@ -65,7 +71,14 @@ impl Profile {
             }
         }
         let _ = writeln!(text, "open-edges={}", u8::from(self.settings.open_edges));
-        let _ = writeln!(text, "fullscreen={}\nvsync={}", self.fullscreen, self.vsync);
+        let _ = writeln!(
+            text,
+            "fullscreen={}\nvsync={}\nenhanced={}\nquality={}",
+            self.fullscreen,
+            self.vsync,
+            self.enhanced,
+            self.quality.label().to_ascii_lowercase()
+        );
         self.placement.write(&mut text);
         text
     }
@@ -161,11 +174,16 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     }
     let pending = path.with_extension(format!("{}.new", std::process::id()));
     let mut file = fs::File::create(&pending)?;
-    let result = file
+    let write_res = file
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all());
     drop(file);
-    let result = result.and_then(|()| fs::rename(&pending, path));
+    let result = write_res.and_then(|()| {
+        fs::rename(&pending, path).or_else(|_| {
+            thread::sleep(Duration::from_millis(15));
+            fs::rename(&pending, path)
+        })
+    });
     if result.is_err() {
         let _ = fs::remove_file(&pending);
     }

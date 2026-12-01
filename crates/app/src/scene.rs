@@ -1,13 +1,16 @@
 use std::env;
+use std::path::Path;
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use eframe::{CreationContext, SurfaceConfig, WgpuConfiguration, egui_wgpu, wgpu};
 use egui::{PaintCallbackInfo, Rect};
 use smoke_settings::{Settings, SimulationOptions};
-use smoke_sim::{RoomImage, Simulation, Viewport};
+use smoke_sim::{Diagnostics, FrameInput, GlassRects, RoomImage, Simulation, Viewport};
 
 use crate::pacing::Advance;
+
+const EMBEDDED_ROOM: &[u8] = include_bytes!("../assets/room.jpg");
 
 #[derive(Clone, Copy)]
 pub(crate) struct Backend(wgpu::Backends);
@@ -81,10 +84,10 @@ pub(crate) fn create_graphics(
 }
 
 pub(crate) fn presentation(mode: wgpu::PresentMode) -> SurfaceConfig {
-    let latency = if mode == wgpu::PresentMode::Mailbox {
-        2
-    } else {
+    let latency = if mode == wgpu::PresentMode::Immediate {
         1
+    } else {
+        2
     };
     SurfaceConfig {
         present_mode: mode,
@@ -92,9 +95,42 @@ pub(crate) fn presentation(mode: wgpu::PresentMode) -> SurfaceConfig {
     }
 }
 
+pub(crate) fn default_room() -> Result<RoomImage, String> {
+    let room = image::load_from_memory_with_format(EMBEDDED_ROOM, image::ImageFormat::Jpeg)
+        .map_err(|error| format!("Could not decode the room photograph: {error}"))?
+        .into_rgba8();
+    let (width, height) = room.dimensions();
+    Ok(RoomImage {
+        width,
+        height,
+        rgba: room.into_raw(),
+    })
+}
+
+pub(crate) fn decode_room_bytes(bytes: &[u8]) -> Result<RoomImage, String> {
+    let room = image::load_from_memory(bytes)
+        .map_err(|error| format!("Could not decode image: {error}"))?
+        .into_rgba8();
+    let (width, height) = room.dimensions();
+    if width == 0 || height == 0 {
+        return Err("Image has zero dimensions".to_owned());
+    }
+    Ok(RoomImage {
+        width,
+        height,
+        rgba: room.into_raw(),
+    })
+}
+
+pub(crate) fn decode_room_file(path: &Path) -> Result<RoomImage, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    decode_room_bytes(&bytes)
+}
+
 pub(crate) fn load(
     context: &CreationContext<'_>,
     options: SimulationOptions,
+    custom_room: Option<&RoomImage>,
 ) -> Result<(), String> {
     let graphics = context
         .wgpu_render_state
@@ -105,23 +141,19 @@ pub(crate) fn load(
         "Graphics  {} ({:?}, {:?})",
         adapter.name, adapter.backend, adapter.device_type
     );
-    let room = image::load_from_memory_with_format(
-        include_bytes!("../assets/room.jpg"),
-        image::ImageFormat::Jpeg,
-    )
-    .map_err(|error| format!("Could not decode the room photograph: {error}"))?
-    .into_rgba8();
-    let (width, height) = room.dimensions();
-    let room = RoomImage {
-        width,
-        height,
-        rgba: room.into_raw(),
+    let fallback;
+    let room = match custom_room {
+        Some(room) => room,
+        None => {
+            fallback = default_room()?;
+            &fallback
+        }
     };
     let simulation = Simulation::new(
         &graphics.device,
         &graphics.queue,
         graphics.target_format,
-        &room,
+        room,
         [1280, 720],
         options,
     );
@@ -133,31 +165,35 @@ pub(crate) fn load(
     Ok(())
 }
 
-pub(crate) fn callback(
-    rect: Rect,
-    settings: Settings,
-    advance: Advance,
-    restart: bool,
-) -> egui::epaint::PaintCallback {
+pub(crate) struct SceneSubmission {
+    pub rect: Rect,
+    pub settings: Settings,
+    pub options: SimulationOptions,
+    pub source_anchor: Option<[f32; 2]>,
+    pub glass: GlassRects,
+    pub advance: Advance,
+    pub restart: bool,
+    pub new_room: Option<Arc<RoomImage>>,
+    pub diagnostics: Arc<Mutex< Option<Diagnostics> >>,
+}
+
+pub(crate) fn callback(sub: SceneSubmission) -> egui::epaint::PaintCallback {
+    let logical = [
+        sub.rect.width().round().max(1.0) as u32,
+        sub.rect.height().round().max(1.0) as u32,
+    ];
     egui_wgpu::Callback::new_paint_callback(
-        rect,
+        sub.rect,
         SceneFrame {
-            logical: [
-                rect.width().round().max(1.0) as u32,
-                rect.height().round().max(1.0) as u32,
-            ],
-            settings,
-            advance,
-            restart,
+            logical,
+            sub,
         },
     )
 }
 
 struct SceneFrame {
     logical: [u32; 2],
-    settings: Settings,
-    advance: Advance,
-    restart: bool,
+    sub: SceneSubmission,
 }
 
 impl egui_wgpu::CallbackTrait for SceneFrame {
@@ -170,20 +206,33 @@ impl egui_wgpu::CallbackTrait for SceneFrame {
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(simulation) = resources.get_mut::<Simulation>() {
-            let size = Viewport {
+            if let Some(room) = &self.sub.new_room {
+                simulation.set_room(device, queue, room);
+            }
+            let viewport = Viewport {
                 logical: self.logical,
                 physical: screen.size_in_pixels,
             };
-            simulation.prepare(
+            simulation.prepare_frame(
                 device,
                 queue,
                 encoder,
-                size,
-                &self.settings,
-                self.advance.steps,
-                self.advance.fraction,
-                self.restart,
+                FrameInput {
+                    viewport,
+                    settings: &self.sub.settings,
+                    options: &self.sub.options,
+                    source_anchor: self.sub.source_anchor,
+                    glass: self.sub.glass,
+                    steps: self.sub.advance.steps,
+                    interpolation: self.sub.advance.fraction,
+                    restart: self.sub.restart,
+                    paint: true,
+                    window_transparent: self.sub.options.transparent_background,
+                },
             );
+            if let Ok(mut slot) = self.sub.diagnostics.try_lock() {
+                *slot = Some(simulation.diagnostics());
+            }
         }
         Vec::new()
     }

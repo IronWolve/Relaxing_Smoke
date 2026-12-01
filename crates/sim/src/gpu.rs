@@ -5,16 +5,19 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBinding, BufferBindingType,
     BufferDescriptor, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, FragmentState, LoadOp, MipmapFilterMode, Operations, PipelineLayout,
-    PipelineLayoutDescriptor, RenderPass, RenderPassColorAttachment, RenderPassDescriptor,
-    RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor,
-    ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
-    TextureView, TextureViewDimension, VertexState,
+    FilterMode, FragmentState, LoadOp, LoadOpDontCare, MipmapFilterMode, Operations,
+    PipelineLayout, PipelineLayoutDescriptor, RenderPass, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureFormat,
+    TextureSampleType, TextureView, TextureViewDimension, VertexState,
 };
 
 use crate::parameters::{PARAMETER_BYTES, PARAMETER_SLOTS};
 
-pub(crate) const FIELD_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub(crate) const SCALAR_FORMAT: TextureFormat = TextureFormat::R16Float;
+pub(crate) const VECTOR_FORMAT: TextureFormat = TextureFormat::Rg16Float;
+pub(crate) const DYE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+pub(crate) const BACKDROP_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 pub(crate) struct Gpu {
     pub(crate) pipelines: Pipelines,
@@ -134,11 +137,16 @@ pub(crate) struct Pipelines {
     pub(crate) clear: RenderPipeline,
     pub(crate) pressure: RenderPipeline,
     pub(crate) gradient: RenderPipeline,
-    pub(crate) advection: RenderPipeline,
+    pub(crate) advect_velocity: RenderPipeline,
+    pub(crate) advect_dye: RenderPipeline,
     pub(crate) corrected_transport: RenderPipeline,
     pub(crate) splat: RenderPipeline,
+    pub(crate) broad: RenderPipeline,
+    pub(crate) backdrop: RenderPipeline,
     pub(crate) display: RenderPipeline,
-    pub(crate) resample: RenderPipeline,
+    pub(crate) resample_scalar: RenderPipeline,
+    pub(crate) resample_vector: RenderPipeline,
+    pub(crate) resample_dye: RenderPipeline,
 }
 
 impl Pipelines {
@@ -162,23 +170,25 @@ impl Pipelines {
                     $format,
                 )
             };
-            ($name:literal) => {
-                pass!($name, FIELD_FORMAT)
-            };
         }
         Self {
-            curl: pass!("curl"),
-            vorticity: pass!("vorticity"),
-            buoyancy: pass!("buoyancy"),
-            divergence: pass!("divergence"),
-            clear: pass!("clear"),
-            pressure: pass!("pressure"),
-            gradient: pass!("gradient"),
-            advection: pass!("advection"),
-            corrected_transport: pass!("corrected_transport"),
-            splat: pass!("splat"),
+            curl: pass!("curl", VECTOR_FORMAT),
+            vorticity: pass!("vorticity", VECTOR_FORMAT),
+            buoyancy: pass!("buoyancy", VECTOR_FORMAT),
+            divergence: pass!("divergence", SCALAR_FORMAT),
+            clear: pass!("clear", SCALAR_FORMAT),
+            pressure: pass!("pressure", SCALAR_FORMAT),
+            gradient: pass!("gradient", VECTOR_FORMAT),
+            advect_velocity: pass!("advection", VECTOR_FORMAT),
+            advect_dye: pass!("advection", DYE_FORMAT),
+            corrected_transport: pass!("corrected_transport", DYE_FORMAT),
+            splat: pass!("splat", DYE_FORMAT),
+            broad: pass!("broad", SCALAR_FORMAT),
+            backdrop: pass!("backdrop", BACKDROP_FORMAT),
             display: pass!("display", output),
-            resample: pass!("resample"),
+            resample_scalar: pass!("resample", SCALAR_FORMAT),
+            resample_vector: pass!("resample", VECTOR_FORMAT),
+            resample_dye: pass!("resample", DYE_FORMAT),
         }
     }
 }
@@ -228,7 +238,9 @@ pub(crate) fn draw(
     inputs: &BindGroup,
     offset: u32,
 ) {
-    let mut pass = target_pass(encoder, target);
+    // Every fullscreen pass draws an oversized triangle with blending off and all channels written.
+    let load = LoadOp::DontCare(unsafe { LoadOpDontCare::enabled() });
+    let mut pass = render_pass(encoder, target, load);
     paint(&mut pass, pipeline, inputs, offset);
 }
 
@@ -243,9 +255,17 @@ pub(crate) fn paint(
     pass.draw(0..3, 0..1);
 }
 
-pub(crate) fn target_pass<'a>(
+pub(crate) fn clear_pass<'a>(
     encoder: &'a mut CommandEncoder,
     target: &TextureView,
+) -> RenderPass<'a> {
+    render_pass(encoder, target, LoadOp::Clear(Color::TRANSPARENT))
+}
+
+fn render_pass<'a>(
+    encoder: &'a mut CommandEncoder,
+    target: &TextureView,
+    load: LoadOp<Color>,
 ) -> RenderPass<'a> {
     encoder.begin_render_pass(&RenderPassDescriptor {
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -253,7 +273,7 @@ pub(crate) fn target_pass<'a>(
             depth_slice: None,
             resolve_target: None,
             ops: Operations {
-                load: LoadOp::Clear(Color::TRANSPARENT),
+                load,
                 store: StoreOp::Store,
             },
         })],

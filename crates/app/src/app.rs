@@ -1,75 +1,95 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::{App, CreationContext, Frame, wgpu::PresentMode};
-use egui::{Context, CursorIcon, Event, Id, Key, Rect, Sense, Ui, ViewportCommand};
-use smoke_settings::Settings;
+use egui::{Context, CursorIcon, Id, Rect, Ui, ViewportCommand};
+use smoke_settings::{Quality, Settings, SimulationOptions};
+use smoke_sim::{Diagnostics, GlassRects, RoomImage};
 
-use crate::controls;
+use crate::controls::{self, PanelState};
+use crate::input::{Keys, SceneInput, dropped_room, glass_rects, scene_pointer, user_active};
 use crate::launch::Launch;
 use crate::pacing::{Advance, Pacing};
 use crate::profile::{Profile, Store};
-use crate::{scene, theme};
+use crate::scene::SceneSubmission;
+use crate::{scene, theme, toolbar};
 
 const IDLE: Duration = Duration::from_millis(1800);
+const FULLSCREEN_GUARD: Duration = Duration::from_millis(500);
 
 pub(crate) struct Incense {
     settings: Settings,
+    options: SimulationOptions,
     profile: Profile,
     store: Option<Store>,
     pacing: Pacing,
+    diagnostics: Arc<Mutex<Option<Diagnostics>>>,
+    pending_room: Option<Arc<RoomImage>>,
+    custom_room: bool,
+    source_anchor: Option<[f32; 2]>,
     last_activity: Instant,
+    fullscreen_guard: Option<Instant>,
     first_fullscreen: Option<Option<usize>>,
     fullscreen: bool,
     paused: bool,
     panel_open: bool,
+    show_diagnostics: bool,
     vsync: bool,
     uncapped_mode: Option<PresentMode>,
-    strict_original: bool,
     fixed_step: bool,
     pending_steps: u32,
     advance: Advance,
     restart: bool,
     hold_capture: bool,
     room_upscaled: bool,
+    last_viewport: (Option<Rect>, Option<Rect>, Option<bool>),
 }
 
 impl Incense {
     pub(crate) fn new(
         context: &CreationContext<'_>,
-        launch: Launch,
+        mut launch: Launch,
         profile: Profile,
         store: Option<Store>,
         uncapped_mode: &OnceLock<PresentMode>,
     ) -> Result<Self, String> {
         theme::configure(&context.egui_ctx);
-        scene::load(context, launch.simulation)?;
+        let custom_room = launch.custom_room.take();
+        let has_custom_room = custom_room.is_some();
+        scene::load(context, launch.simulation, custom_room.as_ref())?;
         let monitor = profile.placement.restore(context);
         let start_fullscreen = launch.fullscreen.unwrap_or(profile.fullscreen);
         let now = Instant::now();
         let uncapped_mode = uncapped_mode.get().copied();
         let vsync = uncapped_mode.is_none() || launch.vsync.unwrap_or(profile.vsync);
         let mut settings = launch.settings;
-        controls::normalize(&mut settings);
+        settings.normalize();
         Ok(Self {
             settings,
+            options: launch.simulation,
             profile,
             store,
             pacing: Pacing::new(now),
+            diagnostics: Arc::new(Mutex::new(None)),
+            pending_room: None,
+            custom_room: has_custom_room,
+            source_anchor: launch.source_anchor,
             last_activity: now,
+            fullscreen_guard: start_fullscreen.then_some(now),
             first_fullscreen: start_fullscreen.then_some(monitor),
             fullscreen: false,
             paused: launch.paused,
             panel_open: false,
+            show_diagnostics: false,
             vsync,
             uncapped_mode,
-            strict_original: launch.simulation.strict_original,
             fixed_step: launch.fixed_step,
             pending_steps: launch.advance_steps,
             advance: Advance::default(),
             restart: false,
             hold_capture: false,
             room_upscaled: false,
+            last_viewport: (None, None, None),
         })
     }
 
@@ -77,36 +97,35 @@ impl Incense {
         if let Some(target) = self.first_fullscreen.take() {
             self.fullscreen = true;
             self.last_activity = now;
+            self.fullscreen_guard = Some(now);
             context.send_viewport_cmd(match target {
                 Some(monitor) => ViewportCommand::SetMonitor(monitor),
                 None => ViewportCommand::Fullscreen(true),
             });
-        } else if self.fullscreen != active {
-            self.fullscreen = active;
-            self.last_activity = now;
+        } else if self.fullscreen_guard.is_none_or(|started| {
+            now.duration_since(started) >= FULLSCREEN_GUARD || active == self.fullscreen
+        }) {
+            if active == self.fullscreen {
+                self.fullscreen_guard = None;
+            }
+            if self.fullscreen != active {
+                self.fullscreen = active;
+                self.last_activity = now;
+            }
         }
     }
 
     fn toggle_fullscreen(&mut self, context: &Context, now: Instant) {
         let next = !self.fullscreen;
+        self.fullscreen = next;
         self.profile.fullscreen = next;
         self.last_activity = now;
+        self.fullscreen_guard = Some(now);
         context.send_viewport_cmd(ViewportCommand::Fullscreen(next));
     }
 
     fn opacity(&mut self, context: &Context, now: Instant) -> f32 {
-        let active = context.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    Event::PointerMoved(_)
-                        | Event::PointerButton { .. }
-                        | Event::Key { pressed: true, .. }
-                        | Event::MouseWheel { .. }
-                )
-            })
-        });
-        if active {
+        if user_active(context) {
             self.last_activity = now;
         }
         let visible = !self.fullscreen || now.duration_since(self.last_activity) < IDLE;
@@ -125,31 +144,35 @@ impl Incense {
         opacity: f32,
         now: Instant,
         double_click: bool,
-    ) -> bool {
+    ) -> (bool, GlassRects) {
         let keys = Keys::read(context);
         let mut restart = keys.restart;
+        let blurred = self.options.backdrop_blur && !self.options.strict_original;
+        let mut bar_rect = Rect::NOTHING;
         if opacity > 0.0 {
-            let action = controls::toolbar(
+            let out = toolbar::show(
                 context,
                 rect,
                 opacity,
+                blurred,
                 self.paused,
                 self.panel_open,
                 self.fullscreen,
             );
-            if action.pause {
+            bar_rect = out.rect;
+            if out.action.pause {
                 self.paused = !self.paused;
             }
-            restart |= action.restart;
-            if action.controls {
+            restart |= out.action.restart;
+            if out.action.controls {
                 self.panel_open = !self.panel_open;
             }
-            if action.fullscreen {
+            if out.action.fullscreen {
                 self.toggle_fullscreen(context, now);
-                return restart;
+                return (restart, glass_rects(context, opacity, bar_rect, Rect::NOTHING));
             }
         }
-        let editing = self.show_panel(context, rect, opacity);
+        let (editing, panel_rect) = self.show_panel(context, rect, opacity);
         if keys.pause && !editing && context.memory(|memory| memory.focused().is_none()) {
             self.paused = !self.paused;
         }
@@ -161,38 +184,86 @@ impl Incense {
         if editing && keys.restart {
             restart = false;
         }
-        restart
+        (restart, glass_rects(context, opacity, bar_rect, panel_rect))
     }
 
-    fn show_panel(&mut self, context: &Context, rect: Rect, opacity: f32) -> bool {
+    fn show_panel(&mut self, context: &Context, rect: Rect, opacity: f32) -> (bool, Rect) {
         if !self.panel_open || opacity <= 0.0 {
-            return false;
+            return (false, Rect::NOTHING);
         }
         let before = self.settings;
-        let action = controls::panel(
+        let diag = self.diagnostics.try_lock().ok().and_then(|slot| *slot);
+        let present = self.present_label();
+        let out = controls::panel(
             context,
             rect,
             opacity,
-            self.pacing.fps(),
-            &mut self.settings,
-            &mut self.vsync,
-            self.uncapped_mode.is_some(),
+            PanelState {
+                pacing: &self.pacing,
+                diagnostics: diag,
+                present_label: present,
+                show_diagnostics: &mut self.show_diagnostics,
+                settings: &mut self.settings,
+                options: &mut self.options,
+                vsync: &mut self.vsync,
+                can_disable_vsync: self.uncapped_mode.is_some(),
+                custom_source: self.source_anchor.is_some(),
+                custom_room: self.custom_room,
+            },
         );
+        let editing = out.action.editing;
+        self.apply_panel_action(before, out.action);
+        (editing, out.rect)
+    }
+
+    fn apply_panel_action(&mut self, before: Settings, action: controls::PanelAction) {
         if action.reset {
             self.settings = Settings::default();
             self.profile.settings = self.settings;
             self.vsync = true;
             self.profile.vsync = true;
+            self.options.enhanced = true;
+            self.options.quality = Quality::Standard;
+            self.options.black_background = false;
+            self.profile.enhanced = true;
+            self.profile.quality = Quality::Standard;
+            self.source_anchor = None;
+            if self.custom_room
+                && let Ok(room) = scene::default_room()
+            {
+                self.pending_room = Some(Arc::new(room));
+                self.custom_room = false;
+            }
         } else {
             self.profile.record_controls(before, self.settings);
+        }
+        if action.options_changed {
+            self.profile.enhanced = self.options.enhanced;
+            self.profile.quality = self.options.quality;
         }
         if action.vsync_changed {
             self.profile.vsync = self.vsync;
         }
+        if action.reset_source {
+            self.source_anchor = None;
+        }
+        if action.reset_room
+            && let Ok(room) = scene::default_room()
+        {
+            self.pending_room = Some(Arc::new(room));
+            self.custom_room = false;
+        }
         if action.close {
             self.panel_open = false;
         }
-        action.editing
+    }
+
+    fn present_label(&self) -> &'static str {
+        match (!self.vsync).then_some(self.uncapped_mode).flatten() {
+            Some(PresentMode::Mailbox) => "Mailbox",
+            Some(PresentMode::Immediate) => "Immediate",
+            _ => "Vsync",
+        }
     }
 
     fn pace(&mut self, now: Instant, monitor_hz: Option<f32>, restart: bool) -> Advance {
@@ -201,18 +272,23 @@ impl Incense {
         }
         if self.hold_capture && (!self.paused || restart) {
             self.hold_capture = false;
+            if !restart {
+                self.pacing.sync_to_latest();
+            }
         }
-        let refresh = if self.vsync { monitor_hz } else { None };
-        let mut advance = self
-            .pacing
-            .tick(now, refresh, self.paused || self.pending_steps > 0);
+        let mut advance = self.pacing.tick(
+            now,
+            monitor_hz,
+            self.vsync,
+            self.paused || self.pending_steps > 0,
+        );
         if self.pending_steps > 0 {
             advance.steps = self.pending_steps.min(8);
             self.pending_steps -= advance.steps;
             self.hold_capture = self.pending_steps == 0;
             self.paused = self.hold_capture;
             advance.fraction = 1.0;
-        } else if self.hold_capture || self.fixed_step || self.strict_original {
+        } else if self.hold_capture || self.fixed_step || self.options.strict_original {
             if self.fixed_step {
                 advance.steps = u32::from(!self.paused && !restart);
             }
@@ -236,12 +312,20 @@ impl Incense {
     fn report_room_scale(&mut self, size: egui::Vec2) {
         let upscaled = size.x.round() > 1280.0 || size.y.round() > 720.0;
         if upscaled && !self.room_upscaled {
-            println!(
-                "Room photo  1280×720, scaled to cover {:.0}×{:.0}",
-                size.x, size.y
-            );
+            println!("Room photo  1280×720, scaled to cover {:.0}×{:.0}", size.x, size.y);
         }
         self.room_upscaled = upscaled;
+    }
+
+    fn schedule_repaint(&self, context: &Context, opacity: f32, now: Instant) {
+        let animating = opacity > 0.0 && opacity < 1.0;
+        let visible_panel = self.panel_open && opacity > 0.0;
+        if !self.paused || self.pending_steps > 0 || self.restart || visible_panel || animating {
+            context.request_repaint();
+        } else if self.fullscreen && opacity > 0.0 {
+            let remaining = IDLE.saturating_sub(now.duration_since(self.last_activity));
+            context.request_repaint_after(remaining.max(Duration::from_millis(16)));
+        }
     }
 }
 
@@ -249,78 +333,64 @@ impl App for Incense {
     fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
         let context = ui.ctx().clone();
         let rect = context.viewport_rect();
-        let clicked = ui
-            .interact(rect, Id::unique("scene"), Sense::CLICK)
-            .double_clicked();
         let now = Instant::now();
-        let (active, refresh) = context.input(|input| {
-            let viewport = input.viewport();
+        if let Some(room) = dropped_room(&context) {
+            self.pending_room = Some(room);
+            self.custom_room = true;
+            self.last_activity = now;
+        }
+        let double_clicked = match scene_pointer(ui, rect) {
+            SceneInput::ToggleFullscreen => true,
+            SceneInput::Anchor(anchor) => {
+                self.source_anchor = anchor;
+                false
+            }
+            SceneInput::None => false,
+        };
+        let (active, refresh, vp_sig) = context.input(|input| {
+            let vp = input.viewport();
             (
-                viewport.fullscreen.unwrap_or(self.fullscreen),
-                viewport.monitor_refresh_rate,
+                vp.fullscreen.unwrap_or(self.fullscreen),
+                vp.monitor_refresh_rate,
+                (vp.outer_rect, vp.inner_rect, vp.maximized),
             )
         });
         self.update_fullscreen(&context, active, now);
         let opacity = self.opacity(&context, now);
-        self.restart = self.show_controls(&context, rect, opacity, now, clicked);
+        let (restart, glass) = self.show_controls(&context, rect, opacity, now, double_clicked);
+        self.restart = restart;
         if opacity < 1.0 && self.fullscreen {
             context.set_cursor_icon(CursorIcon::None);
         }
         self.advance = self.pace(now, refresh, self.restart);
         self.update_presentation(frame);
         self.report_room_scale(rect.size() * context.pixels_per_point());
-        if !self.fullscreen && !active {
+        if !self.fullscreen && !active && self.fullscreen_guard.is_none() && self.last_viewport != vp_sig {
+            self.last_viewport = vp_sig;
             self.profile.placement.observe(frame);
         }
         if let Some(store) = &mut self.store {
             store.update(&self.profile, now);
         }
-        ui.painter().add(scene::callback(
+        ui.painter().add(scene::callback(SceneSubmission {
             rect,
-            self.settings,
-            self.advance,
-            self.restart,
-        ));
-        context.request_repaint();
+            settings: self.settings,
+            options: self.options,
+            source_anchor: self.source_anchor,
+            glass,
+            advance: self.advance,
+            restart: self.restart,
+            new_room: self.pending_room.take(),
+            diagnostics: Arc::clone(&self.diagnostics),
+        }));
+        self.schedule_repaint(&context, opacity, now);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BACKGROUND.to_normalized_gamma_f32()
-    }
-}
-
-#[derive(Default)]
-struct Keys {
-    pause: bool,
-    restart: bool,
-    close: bool,
-    fullscreen: bool,
-}
-
-impl Keys {
-    fn read(context: &Context) -> Self {
-        let mut keys = Self::default();
-        context.input(|input| {
-            for event in &input.events {
-                if let Event::Key {
-                    key,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                    ..
-                } = event
-                {
-                    match key {
-                        Key::Space => keys.pause = true,
-                        Key::R => keys.restart = true,
-                        Key::Escape => keys.close = true,
-                        Key::F11 => keys.fullscreen = true,
-                        Key::Enter if modifiers.alt => keys.fullscreen = true,
-                        _ => (),
-                    }
-                }
-            }
-        });
-        keys
+        if self.options.transparent_background {
+            [0.0; 4]
+        } else {
+            theme::BACKGROUND.to_normalized_gamma_f32()
+        }
     }
 }

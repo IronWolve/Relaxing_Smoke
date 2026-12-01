@@ -1,12 +1,16 @@
 mod app;
 mod controls;
+mod diagnostics;
 mod icons;
+mod input;
 mod launch;
 mod pacing;
 mod placement;
 mod profile;
 mod scene;
 mod theme;
+mod toolbar;
+mod widgets;
 
 use std::process::ExitCode;
 
