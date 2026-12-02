@@ -15,6 +15,8 @@
 !/crates/capture/Cargo.toml
 !/crates/capture/src/main.rs
 !/README.md
+!/media/screenshots/controls-3d.png
+!/media/screenshots/silk-veil-3d.png
 !/crates/app/assets/room.jpg
 !/crates/app/src/app.rs
 !/crates/app/src/controls.rs

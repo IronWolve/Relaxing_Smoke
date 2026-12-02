@@ -1,37 +1,54 @@
 # Relaxing_Smoke
 
+A calm, real-time desktop smoke scene for **Windows, macOS, and Linux** — with both a **3D volumetric** simulation and a **2D sheet** simulation.
+
 **Version 1.0.1**
 
-Relaxing_Smoke is a standalone native desktop smoke generator featuring both a real-time **3D volumetric** fluid simulation with perspective raymarching (`smoke-3d`) and a classic/enhanced **2D sheet** fluid simulation (`smoke`).
+## Screenshots
 
-## Features
+### 3D Volumetric Plume (*Silk Veil*)
 
-- **3D Volumetric Mode (`smoke-3d` / `--3d`)**: Full 3D Navier-Stokes compute solver, strain-gated 3D vorticity confinement, monotonic 8-corner MacCormack density transport, precessing thin-sheet silk emitter, dual-light candle/sky self-shadowing, multiple scattering, Tyndall tinting, and focal-plane depth-of-field raymarching.
-- **6 3D Showcase Presets & 5 2D Presets**: Switch instantly between *Silk Veil*, *Candle Spiral*, *Zen Thread*, *Cross-Breeze*, *Deep Billows*, and *Misty Tendrils* in 3D, or *Incense*, *Still Air*, *Temple Draft*, *Silk Curls*, and *Breezy* in 2D.
-- **19 Live Controls & Interactive Scene**: Tune flow speed, smoothness, growth, rise, feeder stem length, curl, curl scale, breakup, randomness, breeze, wind direction, spread, lifetime, open/closed edges, thickness, body, visibility, optical softness, light warmth, and room illumination.
+![Relaxing Smoke 3D volumetric plume rising above an incense holder](media/screenshots/silk-veil-3d.png)
 
-## Run
+### Live Presets and Controls (*Cross-Breeze*)
 
-On Windows x64, launch `smoke-3d.exe` (3D volumetric) or `smoke.exe` (2D). On Linux, launch `smoke-3d` or `smoke`. Requires Direct3D 12 or Vulkan on Windows and Vulkan on Linux.
+![Relaxing Smoke 3D showing the frosted-glass appearance panel and six 3D presets](media/screenshots/controls-3d.png)
 
-- **Space** pauses or resumes. **R** restarts the plume with the current settings.
-- **F11**, **Alt+Enter**, or double-clicking the scene toggles fullscreen. **Esc** closes the appearance panel or exits fullscreen.
-- **Shift+drag** on the scene places the smoke source anywhere; dropping an image file onto the window sets a custom room backdrop.
+## Highlights
 
-Settings and window placement are saved beside the executable in `data/profile-3d.ini` and `data/profile.ini`. Pass `--no-save` to disable saving for a session, or run `smoke-3d --help` for all command-line flags.
+- **3D Volumetric & 2D Modes**: True 3D volumetric fluid solver with self-shadowed candle/skylight raymarching and focal-plane depth of field, plus a fast 2D classic/enhanced mode — switchable live in the panel.
+- **Built-in Presets**: 6 3D showcase styles (*Silk Veil*, *Candle Spiral*, *Zen Thread*, *Cross-Breeze*, *Deep Billows*, *Misty Tendrils*) and 5 2D presets.
+- **19 Live Controls**: Adjust flow speed, smoothness, rise, feeder stem, curl, breeze, wind direction, spread, lifetime, thickness, body, softness, warmth, and room lighting in real time.
+- **Interactive Scene**: **Shift + drag** anywhere on the scene to move the smoke source, or **drag and drop any image** onto the window for a custom room backdrop.
 
-## Build and Capture
+## Download and Run
 
-Build from the workspace root with the stable toolchain version in `Cargo.toml` or newer:
+Grab the package for your system from the **Releases** page:
+
+| Platform | Package | Getting started |
+| --- | --- | --- |
+| **Windows x64** | `Relaxing_Smoke-1.0.1-Windows-x64.zip` | Extract the ZIP and open `smoke-3d.exe` (3D) or `smoke.exe` (2D). |
+| **macOS (Apple Silicon)** | `Relaxing_Smoke-1.0.1-macOS-arm64.zip` | Extract the ZIP and open `Relaxing Smoke.app` (macOS 13+). If Gatekeeper warns on first launch, right-click → **Open**. |
+| **Linux x86-64** | `Relaxing_Smoke-1.0.1-x86_64.AppImage` | `chmod +x Relaxing_Smoke-1.0.1-x86_64.AppImage` and run it. Compatible with Ubuntu 22.04 LTS (`glibc 2.35`) and newer. |
+
+Settings and window placement are saved in a portable `data/` folder next to the application.
+
+## Shortcuts
+
+- **Space** — Pause or resume
+- **R** — Restart the smoke plume
+- **F11** / **Alt + Enter** / **Double-click** — Toggle fullscreen
+- **Esc** — Close the controls panel or exit fullscreen
+- **Shift + Drag** — Place the smoke source
+
+## Building from Source
+
+From the workspace root with a current stable toolchain (`1.95` or newer):
 
 ```sh
 cargo build --release --locked
 ```
 
-The release output includes `smoke`, `smoke-3d`, and the headless frame-capture tool `smoke-capture` (with the default room photograph embedded):
+## Notices
 
-```sh
-smoke-capture --3d --preset "Silk Veil" --output scene-3d.png --seconds 4,8,14 --size 1280x720
-```
-
-See [NOTICE](NOTICE) for third-party notices.
+Relaxing_Smoke — **all rights reserved**. Third-party software retains its own license; see [NOTICE](NOTICE).

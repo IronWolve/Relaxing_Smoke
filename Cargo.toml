@@ -5,7 +5,7 @@ members = ["crates/settings", "crates/sim", "crates/app", "crates/capture"]
 [workspace.package]
 version = "1.0.1"
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.95"
 publish = false
 
 # Exact dependency version pins.

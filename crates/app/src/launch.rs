@@ -15,7 +15,7 @@ const HELP: &str = "Relaxing_Smoke\n\
     Usage: smoke[-3d] [--3d | --2d] [--preset NAME] [--fullscreen | --windowed]\n  \
     [--vsync | --no-vsync] [--classic | --enhanced] [--quality standard|fine|ultra]\n  \
     [--strict-original] [--photo PATH] [--black-background | --transparent-background]\n  \
-    [--backend dx12|vulkan] [--paused] [--no-save] [--fixedstep] [--simto SECONDS]\n  \
+    [--backend dx12|vulkan|metal] [--paused] [--no-save] [--fixedstep] [--simto SECONDS]\n  \
     [--SETTING VALUE ...]\n\
     Controls accept normalized values from 0 to 1. Example: --room-light 0.82.\n\
     Space pauses, R restarts, F11 or Alt+Enter switches fullscreen.\n\

@@ -22,7 +22,8 @@ impl FromStr for Backend {
         match name {
             "dx12" => Ok(Self(wgpu::Backends::DX12)),
             "vulkan" => Ok(Self(wgpu::Backends::VULKAN)),
-            _ => Err("--backend expects dx12 or vulkan".to_owned()),
+            "metal" => Ok(Self(wgpu::Backends::METAL)),
+            _ => Err("--backend expects dx12, vulkan, or metal".to_owned()),
         }
     }
 }

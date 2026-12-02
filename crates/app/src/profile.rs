@@ -155,16 +155,12 @@ pub(crate) fn adapt_preset_on_mode_switch(settings: &mut Settings, volumetric: b
 
 impl Store {
     pub(crate) fn path(volumetric_binary: bool) -> io::Result<PathBuf> {
-        let binary = env::current_exe()?;
-        let folder = binary
-            .parent()
-            .ok_or_else(|| io::Error::other("The program directory is unavailable"))?;
         let file = if volumetric_binary {
             "profile-3d.ini"
         } else {
             "profile.ini"
         };
-        Ok(folder.join("data").join(file))
+        Ok(program_data_dir()?.join(file))
     }
 
     pub(crate) fn new(path: PathBuf, initial: Profile) -> io::Result<Self> {
@@ -217,6 +213,47 @@ impl Drop for Store {
             let _ = worker.join();
         }
     }
+}
+
+fn program_data_dir() -> io::Result<PathBuf> {
+    let anchor = env::var_os("APPIMAGE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(env::current_exe()?);
+    let mut folder = anchor
+        .parent()
+        .ok_or_else(|| io::Error::other("The program directory is unavailable"))?;
+    if folder.ends_with("Contents/MacOS")
+        && let Some(bundle_parent) = folder.parent().and_then(Path::parent).and_then(Path::parent)
+    {
+        folder = bundle_parent;
+    }
+    if is_system_location(folder)
+        && let Some(user_dir) = fallback_data_dir()
+    {
+        return Ok(user_dir);
+    }
+    Ok(folder.join("data"))
+}
+
+fn is_system_location(folder: &Path) -> bool {
+    folder == Path::new("/Applications")
+        || folder.starts_with("/private/var/folders")
+        || folder.starts_with("/usr/")
+        || folder == Path::new("/bin")
+        || folder == Path::new("/opt")
+}
+
+fn fallback_data_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let home = PathBuf::from(env::var_os("HOME")?);
+        return Some(home.join("Library/Application Support/Relaxing_Smoke/data"));
+    }
+    if let Some(xdg) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("relaxing-smoke/data"));
+    }
+    let home = PathBuf::from(env::var_os("HOME")?);
+    Some(home.join(".local/share/relaxing-smoke/data"))
 }
 
 fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
