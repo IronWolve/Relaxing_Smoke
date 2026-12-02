@@ -43,14 +43,17 @@ fn room_air3(pos: vec3f, time: f32) -> vec3f {
         vec2f(21.3, 18.7 * freq), vec2f(0.043, -0.033));
 
     let pulse = p[6].x;
-    let irreg_scale = randomness * pulse * mix(0.18, 1.15, breakup);
+    let smoothness = p[8].w;
+    let curl_amt = p[8].y;
+    let irreg_scale = randomness * pulse * mix(0.18, 1.35, breakup) * (1.28 - 0.82 * smoothness);
     lateral_xy += irreg_xy * irreg_scale;
     depth_zy += irreg_zy * irreg_scale;
 
-    let helical = (0.48 + 0.78 * curls_amt) * cos(pos.y * 5.7 - time * 0.08);
-    let vx = (lateral_xy.x + swirl_xz.x * helical) * p[2].w;
-    let vy = (lateral_xy.y * 0.65 + depth_zy.y * 0.55) * p[3].x;
-    let vz = (depth_zy.x * 0.78 + swirl_xz.y * helical * 0.82) * p[2].w;
+    let helical = (0.20 + 1.05 * curls_amt) * (0.25 + 0.95 * curl_amt) * cos(pos.y * 5.7 - time * 0.08);
+    let rot_scale = 0.28 + 0.92 * curl_amt;
+    let vx = (lateral_xy.x * rot_scale + swirl_xz.x * helical) * p[2].w;
+    let vy = (lateral_xy.y * 0.65 + depth_zy.y * 0.55) * p[3].x * rot_scale;
+    let vz = (depth_zy.x * 0.78 * rot_scale + swirl_xz.y * helical * 0.82) * p[2].w;
     return vec3f(vx, vy, vz);
 }
 
@@ -140,7 +143,7 @@ fn buoyancy3d(@builtin(global_invocation_id) gid: vec3u) {
     let mat_blend = p[5].x * presence;
     let rise = max(uvw.y - p[1].y, 0.0);
 
-    let phase = p[1].w * (1.0 - p[4].x);
+    let phase = p[1].w;
     var pos = vec3f(
         (uvw.x - 0.5) * aspect + phase,
         uvw.y - phase * 0.63,
@@ -151,45 +154,60 @@ fn buoyancy3d(@builtin(global_invocation_id) gid: vec3u) {
         sin(time * -0.019 + pos.x * 7.1 + 3.2),
         sin(time * 0.023 + uvw.y * 7.9 + 2.6),
     );
-    pos += warp * randomness * 0.11;
+    pos += warp * randomness * 0.12;
 
-    let tip_shield = smoothstep(-0.005, 0.13, rise);
-    let h_air = smoothstep(0.045, 0.27, rise);
-    let t_air = smoothstep(0.07, 0.66, carried) * tip_shield;
-    let air_mat = mix(p[3].y * tip_shield, 1.0, mix(h_air, t_air, mat_blend)) * mix(0.12, 1.0, tip_shield);
+    let feeder = p[4].x;
+    let spread = p[8].x;
+    let curl_amt = p[8].y;
+    let growth = p[8].z;
+    let stem_len = mix(0.015, 0.30, feeder);
+    let tip_anchor = smoothstep(-0.005, 0.032, rise);
+
+    let h_air = smoothstep(stem_len * 0.35, stem_len + 0.16, rise);
+    let t_air = smoothstep(0.05, 0.52, carried) * tip_anchor;
+    let air_mat = mix(p[3].y * tip_anchor, 1.0, mix(h_air, t_air, mat_blend * 0.65));
     var air_vec = room_air3(pos, time);
-    air_vec.y = max(air_vec.y, -0.35 * tip_shield);
-    vel += air_vec * air_strength * dt * air_mat * 0.105;
+    air_vec.y = max(air_vec.y, -0.45 * smoothstep(0.01, 0.10, rise));
+    vel += air_vec * air_strength * dt * air_mat * 0.115;
 
-    let breeze_mat = mix(smoothstep(0.045, 0.33, rise), smoothstep(0.12, 0.72, carried), mat_blend) * tip_shield;
-    let breeze_x = p[6].y + sin(uvw.y * 5.1 + time * 0.029 + 4.2) * randomness * 0.26 * breeze_mat;
-    let breeze_z = p[7].x + sin(uvw.y * 7.3 - time * 0.19 + 1.8) * (0.32 + randomness * 0.34) * breeze_mat;
-    vel.x += breeze_x * p[4].y * dt * mix(0.020, 1.05, breeze_mat);
-    vel.z += breeze_z * p[4].y * dt * mix(0.015, 0.58, breeze_mat);
+    let h_breeze = smoothstep(0.012, 0.05 + stem_len * 0.65, rise);
+    let t_breeze = smoothstep(0.04, 0.44, carried) * tip_anchor;
+    let breeze_mat = max(h_breeze, t_breeze * mat_blend);
+    let shear_x = sin(uvw.y * 5.3 + time * 0.21 + 4.2) * (0.14 + randomness * 0.34) * breeze_mat;
+    let shear_z = cos(uvw.y * 6.1 - time * 0.24 + 1.8) * (0.16 + randomness * 0.30) * breeze_mat;
+    vel.x += (p[6].y + shear_x) * p[4].y * dt * mix(0.08, 1.0, breeze_mat);
+    vel.z += (p[7].x + shear_z) * p[4].y * dt * mix(0.05, 0.55, breeze_mat);
 
     let z_off = uvw.z - 0.50;
-    let z_restore = smoothstep(0.22, 0.45, abs(z_off)) * sign(-z_off);
-    vel.z += z_restore * (air_strength * 0.36 + 6.0) * dt;
+    let z_restore = smoothstep(0.24, 0.46, abs(z_off)) * sign(-z_off);
+    vel.z += z_restore * (air_strength * 0.34 + 5.5) * dt;
 
     let draft = sin(time * 0.043 + pos.x * 4.3 + pos.y * 3.1 + pos.z * 3.7 + 2.4)
         + sin(time * -0.031 + pos.x * 7.3 + pos.y * 5.1 - pos.z * 5.9 + 1.2) * 0.42;
-    vel.y += draft * p[3].w * air_strength * dt * 0.36 * tip_shield;
+    vel.y += draft * p[3].w * air_strength * dt * 0.34 * tip_anchor;
 
-    let young = mix(1.0 - smoothstep(0.09, 0.26, rise), 1.0 - smoothstep(0.10, 0.58, carried), mat_blend);
-    vel.x += p[6].w * density * p[0].w * dt * 0.036 * young;
-    vel.z += p[7].y * density * p[0].w * dt * 0.028 * young;
+    let young = mix(1.0 - smoothstep(stem_len * 0.4, stem_len + 0.12, rise), 1.0 - smoothstep(0.08, 0.52, carried), mat_blend * 0.5);
+    vel.x += p[6].w * density * p[0].w * dt * 0.038 * young;
+    vel.z += p[7].y * density * p[0].w * dt * 0.030 * young;
 
     let dz_c = (uvw.z - 0.5) * depth_ext;
     let dx_c = (uvw.x - p[5].z) * aspect;
-    let swirl_collar = exp(-rise * 3.8) * smoothstep(0.03, 0.15, rise) * p[7].z * (0.42 + 1.15 * p[7].w);
-    vel.x += -dz_c * swirl_collar * air_strength * dt * 0.34;
-    vel.z += dx_c * swirl_collar * air_strength * dt * 0.34;
+    let swirl_collar = exp(-rise * 3.4) * smoothstep(0.02, 0.14, rise) * p[7].z
+        * (0.20 + 1.15 * p[7].w) * (0.15 + 1.10 * curl_amt);
+    vel.x += -dz_c * swirl_collar * air_strength * dt * 0.36;
+    vel.z += dx_c * swirl_collar * air_strength * dt * 0.36;
+
+    let fan_gate = smoothstep(stem_len * 0.5, stem_len + 0.25, rise) * presence;
+    let radial_len = sqrt(dx_c * dx_c + dz_c * dz_c) + 0.025;
+    let fan_push = spread * spread * (0.45 + 0.95 * growth) * fan_gate * dt * 4.8;
+    vel.x += (dx_c / radial_len) * fan_push;
+    vel.z += (dz_c / radial_len) * fan_push * 0.75;
 
     let thermal_lift = mix(1.0, mix(1.0 - p[5].y, 1.0, freshness), mat_blend);
-    let plume_drive = pow(max(density, 0.0), 0.64) * presence * 0.88 + density * 0.54;
-    vel.y += plume_drive * p[0].z * p[3].z * dt * thermal_lift * 1.24;
-    vel.x /= 1.0 + p[4].w * dt * 0.88;
-    vel.z /= 1.0 + p[4].w * 1.12 * dt;
+    let plume_drive = pow(max(density, 0.0), 0.78) * presence * 0.52 + density * 0.48;
+    vel.y += plume_drive * p[0].z * p[3].z * dt * thermal_lift;
+    vel.x /= 1.0 + p[4].w * dt;
+    vel.z /= 1.0 + p[4].w * 1.18 * dt;
     textureStore(out_tex, vec3i(gid), vec4f(vel, 0.0));
 }
 

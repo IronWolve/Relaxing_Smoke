@@ -129,7 +129,7 @@ fn march_plume(uv: vec2f, pixel: vec2f) -> RayResult {
     let warmth = p[0].y;
     let softness = p[2].w;
     let body = p[9].w;
-    let extinction = 68.0 * (0.66 + 0.56 * body);
+    let extinction = 68.0 * (0.28 + 0.96 * body);
 
     let key_dir = p[9].xyz;
     let sky_dir = p[10].xyz;
@@ -138,10 +138,10 @@ fn march_plume(uv: vec2f, pixel: vec2f) -> RayResult {
     let phase_key = mix(0.88, 0.66 * hg_phase(cos_key, 0.46) + 0.34 * hg_phase(cos_key, -0.22), 0.62);
     let phase_sky = mix(0.92, hg_phase(cos_sky, 0.24), 0.38);
 
-    let candle_warm = mix(vec3f(0.95, 0.97, 1.03), vec3f(1.22, 0.92, 0.64), warmth);
-    let sky_cool = mix(vec3f(0.68, 0.81, 0.96), vec3f(0.90, 0.87, 0.83), warmth * 0.55);
-    let tyndall_tint = mix(vec3f(0.70, 0.84, 1.00), vec3f(0.98, 0.90, 0.81), warmth * 0.65);
-    let pearl_core = mix(vec3f(0.80, 0.86, 0.94), vec3f(1.00, 0.92, 0.82), warmth);
+    let candle_warm = mix(vec3f(0.76, 0.88, 1.04), vec3f(1.28, 0.86, 0.50), warmth);
+    let sky_cool = mix(vec3f(0.58, 0.76, 0.98), vec3f(0.96, 0.85, 0.72), warmth * 0.70);
+    let tyndall_tint = mix(vec3f(0.62, 0.80, 1.04), vec3f(1.02, 0.88, 0.72), warmth * 0.75);
+    let pearl_core = mix(vec3f(0.74, 0.84, 0.96), vec3f(1.04, 0.90, 0.76), warmth);
 
     var trans = 1.0;
     var accum = vec3f(0.0);
@@ -170,8 +170,9 @@ fn march_plume(uv: vec2f, pixel: vec2f) -> RayResult {
             tc = tex_uvw3(uvw);
         }
 
+        let base_soft = pow(softness, 1.35) * 1.05;
         let defocus = max(abs(uvw.z - 0.50) - 0.15, 0.0);
-        let dof_lod = clamp(defocus * (1.1 + softness * 2.2), 0.0, 0.58);
+        let dof_lod = clamp(base_soft + defocus * (0.85 + softness * 1.45), 0.0, 1.35);
         let smoke = sample_dof_smoke(tc, dof_lod);
         let stem_taper = mix(0.72, 1.0, smoothstep(p[0].w, p[0].w + 0.13, uvw.y));
         let upper = smoothstep(p[0].w + 0.16, p[0].w + 0.54, uvw.y);

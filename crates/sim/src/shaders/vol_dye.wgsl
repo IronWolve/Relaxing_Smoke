@@ -1,18 +1,16 @@
 fn sheet_splat(uvw: vec3f) -> vec3f {
     let dx = (uvw.x - p[3].z) * p[3].x;
-    let dy = (uvw.y - p[3].w) * p[4].w;
+    let dy = (uvw.y - p[3].w) / p[4].w;
     let dz = (uvw.z - p[6].w) * p[4].z;
     let cos_t = p[6].x;
     let sin_t = p[6].y;
-    let dn = (dx * cos_t + dz * sin_t) * p[4].x;
-    let dw = (-dx * sin_t + dz * cos_t) * p[4].y;
+    let dn = (dx * cos_t + dz * sin_t) / p[4].x;
+    let dw = (-dx * sin_t + dz * cos_t) / p[4].y;
     let dist_sq = dn * dn + dw * dw + dy * dy;
-    let radius_sq = max(p[3].y, p[6].z);
-    if dist_sq > radius_sq * 14.0 {
+    if dist_sq > 14.0 {
         return vec3f(0.0);
     }
-    let gaussian = exp(-dist_sq / radius_sq);
-    return gaussian * p[5].rgb;
+    return exp(-dist_sq) * p[5].rgb;
 }
 
 @compute @workgroup_size(8, 8, 4)
@@ -121,11 +119,11 @@ fn prep_dye3d(@builtin(global_invocation_id) gid: vec3u) {
         disp = read_linear3(tex_c, uvw).xyz * p[1].y * texel_size3(tex_c) * taper;
     }
     let center = interp_dye(uvw, disp, alpha);
-    let maturity = smoothstep(p[0].y + p[2].z, p[0].y + p[2].w, uvw.y);
-    let soft_weight = maturity * max(p[0].w - 0.32, 0.0) * 0.26;
+    let maturity = smoothstep(p[0].y + 0.04, p[0].y + 0.36, uvw.y);
+    let soft_weight = pow(p[0].w, 1.25) * mix(0.18, 0.56, maturity);
     var vis = center.g;
     if soft_weight > 0.002 && center.r > 0.0002 {
-        let step_sz = texel_size3(tex_a) * max(p[2].y, 1.0) * (0.75 + 0.85 * p[0].w);
+        let step_sz = texel_size3(tex_a) * max(p[2].y, 1.0) * (0.75 + 1.35 * p[0].w);
         let taps = stencil3(uvw, step_sz);
         let ring = interp_dye(taps.left, disp, alpha).g
             + interp_dye(taps.right, disp, alpha).g

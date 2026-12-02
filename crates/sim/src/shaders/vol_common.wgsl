@@ -67,15 +67,15 @@ fn diffuse_and_cool3(initial: vec4f, field: texture_3d<f32>, departure: vec3f, y
     }
     if diffusion > 0.0 && maturity > 0.0 {
         let scale = select(1.0, p[2].z, p[2].z > 0.0);
-        let taps = stencil3(departure, texel_size3(field) * (1.4 * scale));
+        let taps = stencil3(departure, texel_size3(field) * (1.6 * scale));
         var neighborhood = read_linear3(field, taps.right) + read_linear3(field, taps.left);
         neighborhood += read_linear3(field, taps.top) + read_linear3(field, taps.bottom);
         neighborhood += read_linear3(field, taps.back) + read_linear3(field, taps.front);
-        let weight = clamp(diffusion * maturity * abs(dt) * 0.22, 0.0, 0.032);
+        let weight = clamp(diffusion * maturity * abs(dt), 0.0, 0.14);
         transported = mix(transported, neighborhood * (1.0 / 6.0), weight);
     }
-    let top_loss = top_outflow * smoothstep(0.91, 1.0, y);
-    transported /= 1.0 + (dissipation * 0.72 + top_loss) * abs(dt);
+    let top_loss = top_outflow * p[1].y * smoothstep(0.92, 1.0, y);
+    transported /= 1.0 + (dissipation + top_loss) * abs(dt);
     transported.b /= 1.0 + cooling * abs(dt);
     return transported;
 }
