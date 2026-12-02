@@ -11,6 +11,7 @@
 !/crates/sim/src/lib.rs
 !/crates/app/Cargo.toml
 !/crates/app/src/main.rs
+!/crates/app/src/main_3d.rs
 !/crates/capture/Cargo.toml
 !/crates/capture/src/main.rs
 !/README.md
@@ -33,6 +34,7 @@
 !/crates/settings/src/controls.rs
 !/crates/settings/src/effective.rs
 !/crates/settings/src/options.rs
+!/crates/settings/src/presets.rs
 !/crates/settings/src/source.rs
 !/crates/sim/src/fields.rs
 !/crates/sim/src/gpu.rs
@@ -52,9 +54,18 @@
 !/crates/sim/src/shaders/pressure.wgsl
 !/crates/sim/src/shaders/resample.wgsl
 !/crates/sim/src/shaders/splat.wgsl
+!/crates/sim/src/shaders/vol_common.wgsl
+!/crates/sim/src/shaders/vol_dye.wgsl
+!/crates/sim/src/shaders/vol_flow.wgsl
+!/crates/sim/src/shaders/vol_raymarch.wgsl
 !/crates/sim/src/shaders/vorticity.wgsl
 !/crates/sim/src/simulation.rs
 !/crates/sim/src/step.rs
+!/crates/sim/src/types.rs
+!/crates/sim/src/volume_fields.rs
+!/crates/sim/src/volume_gpu.rs
+!/crates/sim/src/volume_params.rs
+!/crates/sim/src/volume_step.rs
 # Private material never enters git, whatever the allowlist above says.
 *.tests.rs
 tests/

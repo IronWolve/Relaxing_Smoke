@@ -45,6 +45,7 @@ macro_rules! options {
             pub dye_height: u32,
             pub pressure_iterations: u32,
             pub quality: Quality,
+            pub volumetric: bool,
             pub enhanced: bool,
             pub backdrop_blur: bool,
             pub strict_original: bool,
@@ -61,6 +62,7 @@ macro_rules! options {
                     dye_height: 0,
                     pressure_iterations: 8,
                     quality: Quality::Standard,
+                    volumetric: false,
                     enhanced: true,
                     backdrop_blur: true,
                     strict_original: false,
@@ -82,6 +84,8 @@ macro_rules! options {
                         self.pressure_iterations = number()?.round().clamp(1.0, 32.0) as u32;
                     }
                     "quality" => self.quality = Quality::parse(value)?,
+                    "3d" | "volumetric" => self.volumetric = boolean(name, value)?,
+                    "2d" => self.volumetric = !boolean(name, value)?,
                     "enhanced" => self.enhanced = boolean(name, value)?,
                     "classic" => self.enhanced = !boolean(name, value)?,
                     "backdropblur" => self.backdrop_blur = boolean(name, value)?,
@@ -113,6 +117,10 @@ macro_rules! options {
 }
 
 impl SimulationOptions {
+    pub fn use_volumetric(&self) -> bool {
+        self.volumetric && !self.strict_original
+    }
+
     pub fn use_enhanced(&self) -> bool {
         self.enhanced && !self.strict_original
     }

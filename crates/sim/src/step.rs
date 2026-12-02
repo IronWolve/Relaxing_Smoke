@@ -18,7 +18,7 @@ pub(crate) fn advance(
         encoder,
         stride: gpu.stride,
     };
-    commands.fixed(&fields.curl, &pipes.curl, &bindings.velocity, FixedSlot::Unused);
+    commands.fixed(&fields.curl, &pipes.curl, &bindings.velocity, FixedSlot::Zero);
     commands.fixed(
         &fields.velocity[1],
         &pipes.vorticity,

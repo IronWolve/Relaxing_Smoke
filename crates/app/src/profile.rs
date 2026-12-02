@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use smoke_settings::{CONTROL_NAMES, Quality, Settings};
+use smoke_settings::{CONTROL_NAMES, PRESETS, PRESETS_3D, Quality, Settings};
 
 use crate::placement::Placement;
 
@@ -17,41 +17,50 @@ pub(crate) struct Profile {
     pub placement: Placement,
     pub fullscreen: bool,
     pub vsync: bool,
+    pub volumetric: bool,
     pub enhanced: bool,
     pub quality: Quality,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self {
-            settings: Settings::default(),
-            placement: Placement::default(),
-            fullscreen: false,
-            vsync: true,
-            enhanced: true,
-            quality: Quality::Standard,
-        }
+        Self::default_for(false)
     }
 }
 
 impl Profile {
-    pub(crate) fn load(path: &Path) -> Self {
+    pub(crate) fn default_for(volumetric: bool) -> Self {
+        Self {
+            settings: default_settings(volumetric),
+            placement: Placement::default(),
+            fullscreen: false,
+            vsync: true,
+            volumetric,
+            enhanced: true,
+            quality: Quality::Standard,
+        }
+    }
+
+    pub(crate) fn load(path: &Path, default_volumetric: bool) -> Self {
         match fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
+            Ok(text) => Self::parse(&text, default_volumetric),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Self::default_for(default_volumetric)
+            }
             Err(error) => {
                 eprintln!("Could not read appearance settings: {error}");
-                Self::default()
+                Self::default_for(default_volumetric)
             }
         }
     }
 
-    fn parse(text: &str) -> Self {
-        let mut profile = Self::default();
+    fn parse(text: &str, default_volumetric: bool) -> Self {
+        let mut profile = Self::default_for(default_volumetric);
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
             match name {
                 "fullscreen" => profile.fullscreen = value.parse().unwrap_or(profile.fullscreen),
                 "vsync" => profile.vsync = value.parse().unwrap_or(profile.vsync),
+                "volumetric" => profile.volumetric = value.parse().unwrap_or(profile.volumetric),
                 "enhanced" => profile.enhanced = value.parse().unwrap_or(profile.enhanced),
                 "quality" => profile.quality = Quality::parse(value).unwrap_or(profile.quality),
                 _ if profile.placement.read(name, value) => (),
@@ -73,9 +82,10 @@ impl Profile {
         let _ = writeln!(text, "open-edges={}", u8::from(self.settings.open_edges));
         let _ = writeln!(
             text,
-            "fullscreen={}\nvsync={}\nenhanced={}\nquality={}",
+            "fullscreen={}\nvsync={}\nvolumetric={}\nenhanced={}\nquality={}",
             self.fullscreen,
             self.vsync,
+            self.volumetric,
             self.enhanced,
             self.quality.label().to_ascii_lowercase()
         );
@@ -98,6 +108,26 @@ impl Profile {
             self.settings.open_edges = after.open_edges;
         }
     }
+
+    pub(crate) fn reset_defaults(
+        &mut self,
+        default_volumetric: bool,
+        settings: &mut Settings,
+        options: &mut smoke_settings::SimulationOptions,
+        vsync: &mut bool,
+    ) {
+        *settings = default_settings(default_volumetric);
+        self.settings = *settings;
+        *vsync = true;
+        self.vsync = true;
+        options.volumetric = default_volumetric;
+        options.enhanced = true;
+        options.quality = Quality::Standard;
+        options.black_background = false;
+        self.volumetric = default_volumetric;
+        self.enhanced = true;
+        self.quality = Quality::Standard;
+    }
 }
 
 pub(crate) struct Store {
@@ -107,13 +137,34 @@ pub(crate) struct Store {
     dirty_since: Option<Instant>,
 }
 
+pub(crate) fn default_settings(volumetric: bool) -> Settings {
+    if volumetric {
+        PRESETS_3D[0].settings
+    } else {
+        Settings::default()
+    }
+}
+
+pub(crate) fn adapt_preset_on_mode_switch(settings: &mut Settings, volumetric: bool) {
+    if volumetric && PRESETS.iter().any(|p| p.settings == *settings) {
+        *settings = PRESETS_3D[0].settings;
+    } else if !volumetric && PRESETS_3D.iter().any(|p| p.settings == *settings) {
+        *settings = PRESETS[0].settings;
+    }
+}
+
 impl Store {
-    pub(crate) fn path() -> io::Result<PathBuf> {
+    pub(crate) fn path(volumetric_binary: bool) -> io::Result<PathBuf> {
         let binary = env::current_exe()?;
         let folder = binary
             .parent()
             .ok_or_else(|| io::Error::other("The program directory is unavailable"))?;
-        Ok(folder.join("data").join("profile.ini"))
+        let file = if volumetric_binary {
+            "profile-3d.ini"
+        } else {
+            "profile.ini"
+        };
+        Ok(folder.join("data").join(file))
     }
 
     pub(crate) fn new(path: PathBuf, initial: Profile) -> io::Result<Self> {

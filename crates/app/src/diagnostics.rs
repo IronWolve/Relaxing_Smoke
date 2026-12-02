@@ -42,7 +42,32 @@ pub(crate) fn show(
         prev_shown = Some(shown_pt);
     }
 
-    let summary = if let Some(diag) = diagnostics {
+    painter.text(
+        pos2(rect.left() + 8.0, rect.bottom() - 9.0),
+        Align2::LEFT_CENTER,
+        summary_line(pacing, diagnostics, present_label),
+        FontId::proportional(10.5),
+        VALUE,
+    );
+    ui.add_space(8.0);
+}
+
+fn summary_line(pacing: &Pacing, diagnostics: Option<Diagnostics>, present_label: &str) -> String {
+    let Some(diag) = diagnostics else {
+        return format!("{present_label}  {} steps/s", pacing.steps_per_second());
+    };
+    if diag.depth[0] > 0 {
+        format!(
+            "{present_label}  {} steps/s  {}×{}×{}  dye {}×{}×{}",
+            pacing.steps_per_second(),
+            diag.flow[0],
+            diag.flow[1],
+            diag.depth[0],
+            diag.dye[0],
+            diag.dye[1],
+            diag.depth[1],
+        )
+    } else {
         format!(
             "{present_label}  {} steps/s  flow {}×{}  dye {}×{}",
             pacing.steps_per_second(),
@@ -51,15 +76,5 @@ pub(crate) fn show(
             diag.dye[0],
             diag.dye[1],
         )
-    } else {
-        format!("{present_label}  {} steps/s", pacing.steps_per_second())
-    };
-    painter.text(
-        pos2(rect.left() + 8.0, rect.bottom() - 9.0),
-        Align2::LEFT_CENTER,
-        summary,
-        FontId::proportional(10.5),
-        VALUE,
-    );
-    ui.add_space(8.0);
+    }
 }

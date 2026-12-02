@@ -8,76 +8,20 @@ use crate::parameters::{
 };
 use crate::room::{Room, RoomImage};
 use crate::step::advance;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Viewport {
-    pub logical: [u32; 2],
-    pub physical: [u32; 2],
-}
-
-impl From<[u32; 2]> for Viewport {
-    fn from(size: [u32; 2]) -> Self {
-        Self {
-            logical: size,
-            physical: size,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct GlassRects {
-    pub opacity: f32,
-    pub corner_radius_px: f32,
-    pub toolbar_px: [f32; 4],
-    pub panel_px: [f32; 4],
-}
-
-#[derive(Clone, Copy)]
-pub struct FrameInput<'a> {
-    pub viewport: Viewport,
-    pub settings: &'a Settings,
-    pub options: &'a SimulationOptions,
-    pub source_anchor: Option<[f32; 2]>,
-    pub glass: GlassRects,
-    pub steps: u32,
-    pub interpolation: f32,
-    pub restart: bool,
-    pub paint: bool,
-    pub window_transparent: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Diagnostics {
-    pub size: [u32; 2],
-    pub flow: [u32; 2],
-    pub dye: [u32; 2],
-    pub source: [f32; 2],
-    pub source_uv: [f32; 2],
-    pub room_shift: f32,
-    pub elapsed: f64,
-    pub transport_frames: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct BackdropKey {
-    logical: [u32; 2],
-    physical: [u32; 2],
-    room_light: u32,
-    room_shift: u32,
-    strict: bool,
-    background: u8,
-    room_revision: u64,
-}
+use crate::types::{BackdropKey, Diagnostics, FrameInput, GlassRects, Viewport, nonzero_size};
+use crate::volume_step::VolumeState;
 
 pub struct Simulation {
     gpu: Gpu,
     fields: Fields,
+    volume: Option<VolumeState>,
     params: Parameters,
     room: Room,
     options: SimulationOptions,
     source_anchor: Option<[f32; 2]>,
     backdrop_key: Option<BackdropKey>,
     size: [u32; 2],
+    output_format: TextureFormat,
     output_is_srgb: bool,
     elapsed: f64,
     transport_frames: u64,
@@ -98,15 +42,20 @@ impl Simulation {
         let room = Room::new(device, queue, room);
         let grids = GridSizes::new(size, &options, device.limits().max_texture_dimension_2d);
         let fields = Fields::new(device, &gpu, &room.texture, grids, size);
+        let volume = options.use_volumetric().then(|| {
+            VolumeState::new(device, &gpu, output_format, size, &options, &fields.backdrop, &room.texture)
+        });
         Self {
             gpu,
             fields,
+            volume,
             params,
             room,
             options,
             source_anchor: None,
             backdrop_key: None,
             size,
+            output_format,
             output_is_srgb: output_format.is_srgb(),
             elapsed: 0.0,
             transport_frames: 0,
@@ -117,6 +66,10 @@ impl Simulation {
         self.room = Room::new(device, queue, image);
         self.fields
             .rebuild_backdrop(device, &self.gpu, &self.room.texture, self.fields.backdrop_size);
+        if let Some(vol) = &mut self.volume {
+            vol.fields
+                .rebuild_raymarch(device, &self.gpu, &vol.gpu, &self.fields.backdrop, &self.room.texture);
+        }
         self.backdrop_key = None;
     }
 
@@ -163,6 +116,7 @@ impl Simulation {
     ) {
         frame.viewport.logical = nonzero_size(frame.viewport.logical);
         frame.viewport.physical = nonzero_size(frame.viewport.physical);
+        frame.restart |= self.options.use_volumetric() != frame.options.use_volumetric();
         self.options = *frame.options;
         self.source_anchor = frame.source_anchor;
         self.sync_targets(device, queue, encoder, frame.viewport, frame.restart);
@@ -202,37 +156,66 @@ impl Simulation {
         frame: FrameInput<'_>,
     ) {
         let multi_batch = remaining > MAX_BATCH_SUBSTEPS;
+        let vol_sizes = self
+            .options
+            .use_volumetric()
+            .then(|| self.volume.as_ref().map(|v| v.fields.sizes))
+            .flatten();
         if remaining > 0 {
-            inputs.write_shared(&mut self.params);
+            if let Some(sizes) = vol_sizes {
+                inputs.write_volume_shared(&mut self.params, sizes);
+            } else {
+                inputs.write_shared(&mut self.params);
+            }
         }
         loop {
             let count = remaining.min(MAX_BATCH_SUBSTEPS);
             for substep in 0..count {
                 self.elapsed += inputs.sub_dt;
-                inputs.write_substep(&mut self.params, substep, self.elapsed);
+                if let Some(sizes) = vol_sizes {
+                    inputs.write_volume_substep(&mut self.params, substep, self.elapsed, sizes);
+                } else {
+                    inputs.write_substep(&mut self.params, substep, self.elapsed);
+                }
             }
             remaining -= count;
             if remaining == 0 && frame.paint {
-                inputs.write_frame(
+                let interp = frame.interpolation.clamp(0.0, 1.0);
+                let head = inputs.write_frame(
                     &mut self.params,
                     frame.viewport,
                     self.room.size,
                     self.output_is_srgb,
                     frame.window_transparent,
-                    frame.interpolation.clamp(0.0, 1.0),
+                    interp,
                     frame.glass,
                 );
+                if let Some(sizes) = vol_sizes {
+                    inputs.write_volume_frame(&mut self.params, sizes, interp, head);
+                }
             }
             self.upload_batch(device, queue, encoder, count, multi_batch, frame.paint);
-            for substep in 0..count {
-                advance(&mut self.fields, encoder, &self.gpu, &self.options, substep);
-            }
+            self.step_batch(encoder, count);
             if remaining == 0 {
                 break;
             }
         }
         if frame.paint {
             self.encode_display_prep(encoder, inputs);
+        }
+    }
+
+    fn step_batch(&mut self, encoder: &mut CommandEncoder, count: u32) {
+        if self.options.use_volumetric()
+            && let Some(vol) = &mut self.volume
+        {
+            for substep in 0..count {
+                vol.advance(encoder, &self.gpu, &self.options, substep);
+            }
+        } else {
+            for substep in 0..count {
+                advance(&mut self.fields, encoder, &self.gpu, &self.options, substep);
+            }
         }
     }
 
@@ -248,16 +231,12 @@ impl Simulation {
         let end_slot = if count > 0 {
             FIXED_SLOTS + count * 2
         } else {
-            FixedSlot::Backdrop as u32 + 1
+            FIXED_SLOTS
         };
         if count == 0 && !multi_batch {
             if paint {
-                self.params.upload_range(
-                    queue,
-                    &self.gpu,
-                    FixedSlot::Display as u32,
-                    FixedSlot::Backdrop as u32 + 1,
-                );
+                self.params
+                    .upload_range(queue, &self.gpu, FixedSlot::Display as u32, FIXED_SLOTS);
             }
         } else if multi_batch {
             self.params.stage_range(device, encoder, &self.gpu, end_slot);
@@ -268,10 +247,13 @@ impl Simulation {
 
     fn encode_display_prep(&mut self, encoder: &mut CommandEncoder, inputs: &StepParameters<'_>) {
         let o = &self.options;
-        if !o.strict_original {
+        if o.use_volumetric() {
+            if let Some(vol) = &self.volume {
+                vol.prepare_display(encoder, &self.gpu);
+            }
+        } else if !o.strict_original {
             let debug = o.debug_display;
-            let needs_broad = debug <= 0.5 || (debug > 1.5 && !(debug > 2.5 && debug < 3.5));
-            if needs_broad {
+            if debug <= 0.5 || (debug > 1.5 && !(debug > 2.5 && debug < 3.5)) {
                 draw(
                     encoder,
                     &self.fields.broad,
@@ -308,21 +290,35 @@ impl Simulation {
     }
 
     pub fn paint(&self, pass: &mut RenderPass<'_>) {
-        let inputs = &self.fields.bindings.dye[self.fields.dye_front].display;
+        if self.options.use_volumetric()
+            && let Some(vol) = &self.volume
+        {
+            vol.paint(pass, &self.gpu);
+            return;
+        }
         paint(
             pass,
             &self.gpu.pipelines.display,
-            inputs,
+            &self.fields.bindings.dye[self.fields.dye_front].display,
             FixedSlot::Display as u32 * self.gpu.stride,
         );
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
         let source = Source::resolve(self.size, self.source_anchor, None);
+        let (flow, dye, depth) = if self.options.use_volumetric()
+            && let Some(vol) = &self.volume
+        {
+            let s = vol.fields.sizes;
+            ([s.flow[0], s.flow[1]], [s.dye[0], s.dye[1]], [s.flow[2], s.dye[2]])
+        } else {
+            (self.fields.grids.flow, self.fields.grids.dye, [0, 0])
+        };
         Diagnostics {
             size: self.size,
-            flow: self.fields.grids.flow,
-            dye: self.fields.grids.dye,
+            flow,
+            dye,
+            depth,
             source: source.position,
             source_uv: source.uv,
             room_shift: source.room_shift,
@@ -339,13 +335,17 @@ impl Simulation {
         viewport: Viewport,
         restart: bool,
     ) {
-        let reset_fields = restart || (self.size != viewport.logical && self.options.strict_original);
-        let limit = device.limits().max_texture_dimension_2d;
-        let grids = GridSizes::new(viewport.logical, &self.options, limit);
+        let reset = restart || (self.size != viewport.logical && self.options.strict_original);
+        let grids = GridSizes::new(
+            viewport.logical,
+            &self.options,
+            device.limits().max_texture_dimension_2d,
+        );
+        let mut rebind = false;
         if grids != self.fields.grids {
             let mut fields =
                 Fields::new(device, &self.gpu, &self.room.texture, grids, viewport.physical);
-            if reset_fields {
+            if reset || self.options.use_volumetric() {
                 fields.clear(encoder);
             } else {
                 fields.resample_from(
@@ -354,26 +354,37 @@ impl Simulation {
             }
             self.fields = fields;
             self.backdrop_key = None;
+            rebind = true;
         } else {
             if self.fields.backdrop_size != viewport.physical {
                 self.fields
                     .rebuild_backdrop(device, &self.gpu, &self.room.texture, viewport.physical);
                 self.backdrop_key = None;
+                rebind = true;
             }
-            if reset_fields {
+            if reset {
                 self.fields.clear(encoder);
             }
         }
+        VolumeState::ensure(
+            &mut self.volume,
+            device,
+            encoder,
+            &self.gpu,
+            self.output_format,
+            viewport.logical,
+            &self.options,
+            &self.fields.backdrop,
+            &self.room.texture,
+            reset,
+            rebind,
+        );
         self.size = viewport.logical;
-        if reset_fields {
+        if reset {
             self.transport_frames = 0;
         }
         if restart {
             self.elapsed = 0.0;
         }
     }
-}
-
-fn nonzero_size(size: [u32; 2]) -> [u32; 2] {
-    size.map(|value| value.max(1))
 }

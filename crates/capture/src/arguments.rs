@@ -1,10 +1,12 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use smoke_settings::{Settings, SimulationOptions};
+use smoke_settings::{PRESETS_3D, Settings, SimulationOptions, find_preset};
 use wgpu::Backends;
 
 pub const HELP: &str = "Usage: smoke-capture --output FILE.png [--size 1280x720] [--seconds 4,8,14]
+    --3d | --2d              Choose 3D volumetric or 2D sheet mode
+    --preset NAME            Apply a named 2D or 3D preset
     --strict-original        Use the original display reconstruction and solver
     --classic                Use the phase-one solver with cubic display
     --quality standard|fine|ultra  Choose simulation grid quality
@@ -37,6 +39,7 @@ impl Arguments {
             backend: None,
         };
 
+        let mut touched_settings = false;
         while let Some(arg) = args.next() {
             let text = arg.to_str().ok_or("option names must be valid text")?;
             if matches!(text, "--help" | "-h") {
@@ -53,7 +56,10 @@ impl Arguments {
                 continue;
             }
             let value = next_option_value(name, inline, &mut args)?;
-            result.apply(name, &value)?;
+            result.apply(name, &value, &mut touched_settings)?;
+        }
+        if result.options.use_volumetric() && !touched_settings {
+            result.settings = PRESETS_3D[0].settings;
         }
 
         if result.output.extension().and_then(|ext| ext.to_str()) != Some("png") {
@@ -65,11 +71,17 @@ impl Arguments {
         Ok(Some(result))
     }
 
-    fn apply(&mut self, name: &str, value: &str) -> Result<(), String> {
+    fn apply(&mut self, name: &str, value: &str, touched_settings: &mut bool) -> Result<(), String> {
         match name {
             "output" | "out" => self.output = PathBuf::from(value),
             "size" => self.size = size(value)?,
             "seconds" | "simto" => self.frames = frames(value)?,
+            "preset" => {
+                let preset = find_preset(value, self.options.volumetric)
+                    .ok_or_else(|| format!("unknown preset {value:?}"))?;
+                self.settings = preset.settings;
+                *touched_settings = true;
+            }
             "backend" => {
                 self.backend = Some(match value {
                     "vulkan" => Backends::VULKAN,
@@ -78,7 +90,7 @@ impl Arguments {
                     _ => return Err(format!("unknown backend {value:?}")),
                 });
             }
-            _ if self.settings.apply_override(name, value)? => {}
+            _ if self.settings.apply_override(name, value)? => *touched_settings = true,
             _ if self.options.apply_override(name, value)? => {}
             _ => return Err(format!("unknown option --{name}")),
         }
@@ -110,6 +122,9 @@ fn next_option_value<I: Iterator<Item = OsString>>(
             | "classic"
             | "enhanced"
             | "backdrop-blur"
+            | "3d"
+            | "volumetric"
+            | "2d"
     );
     let raw = match (inline, flag_default) {
         (Some(value), _) => OsString::from(value),

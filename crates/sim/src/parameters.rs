@@ -6,10 +6,10 @@ use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BufferUsages, CommandEncoder, Device, Queue};
 
 use crate::gpu::Gpu;
-use crate::simulation::{GlassRects, Viewport};
+use crate::types::{GlassRects, Viewport};
 
 pub(crate) const PARAMETER_BYTES: u32 = 256;
-pub(crate) const FIXED_SLOTS: u32 = 15;
+pub(crate) const FIXED_SLOTS: u32 = 17;
 pub(crate) const MAX_BATCH_SUBSTEPS: u32 = 32;
 pub(crate) const PARAMETER_SLOTS: u32 = FIXED_SLOTS + MAX_BATCH_SUBSTEPS * 2;
 pub(crate) const STEP_TIME: f64 = 1.0 / 60.0;
@@ -17,7 +17,7 @@ pub(crate) const STEP_TIME: f64 = 1.0 / 60.0;
 #[repr(u32)]
 #[derive(Clone, Copy)]
 pub(crate) enum FixedSlot {
-    Unused = 0,
+    Zero = 0,
     Vorticity = 1,
     Divergence = 2,
     PressureRetention = 3,
@@ -32,6 +32,8 @@ pub(crate) enum FixedSlot {
     Backdrop = 12,
     ResampleUnit = 13,
     ResampleVelocity = 14,
+    VolPrep = 15,
+    VolLight = 16,
 }
 
 pub(crate) fn buoyancy_slot(substep: u32) -> u32 {
@@ -260,7 +262,7 @@ impl StepParameters<'_> {
         window_transparent: bool,
         interpolation: f32,
         glass: GlassRects,
-    ) {
+    ) -> [[f32; 4]; 8] {
         let o = self.options;
         let [width, height] = viewport.logical.map(|value| value as f32);
         let [photo_width, photo_height] = photo.map(|value| value as f32);
@@ -281,24 +283,22 @@ impl StepParameters<'_> {
         } else {
             0.0
         };
-        params.set(
-            FixedSlot::Display as u32,
-            &[
-                [
-                    self.effective.display_opacity,
-                    self.settings.warmth,
-                    o.debug_display,
-                    self.source.uv[1],
-                ],
-                [o.spread_start, o.spread_end, o.lower_center, o.lower_immediate],
-                [o.lower_near, o.lower_veil, o.upper_visibility, self.settings.softness],
-                [self.settings.room_light, self.source.room_shift / height, strict, enhanced],
-                [cover_x, cover_y, u8::from(is_srgb) as f32, background],
-                [physical_width, physical_height, glass_opacity, glass.corner_radius_px],
-                glass.toolbar_px,
-                glass.panel_px,
+        let head = [
+            [
+                self.effective.display_opacity,
+                self.settings.warmth,
+                o.debug_display,
+                self.source.uv[1],
             ],
-        );
+            [o.spread_start, o.spread_end, o.lower_center, o.lower_immediate],
+            [o.lower_near, o.lower_veil, o.upper_visibility, self.settings.softness],
+            [self.settings.room_light, self.source.room_shift / height, strict, enhanced],
+            [cover_x, cover_y, u8::from(is_srgb) as f32, background],
+            [physical_width, physical_height, glass_opacity, glass.corner_radius_px],
+            glass.toolbar_px,
+            glass.panel_px,
+        ];
+        params.set(FixedSlot::Display as u32, &head);
         self.write_broad_and_backdrop(
             params,
             [cover_x, cover_y, physical_width, physical_height],
@@ -306,6 +306,7 @@ impl StepParameters<'_> {
             background,
             interpolation,
         );
+        head
     }
 
     fn write_broad_and_backdrop(
@@ -336,7 +337,7 @@ impl StepParameters<'_> {
     }
 }
 
-fn uniform_waves(time: f64, randomness: f64, direction_bias: f64) -> [f32; 4] {
+pub(crate) fn uniform_waves(time: f64, randomness: f64, direction_bias: f64) -> [f32; 4] {
     let wrap = |phase: f64| phase.rem_euclid(TAU);
     let pulse = 0.72 + 0.28 * (wrap(time * 0.031) + wrap(time * 0.013).sin() * 1.9).sin();
     let breeze = (wrap(time * 0.085 + 0.82)

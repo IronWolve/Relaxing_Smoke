@@ -23,9 +23,9 @@ pub(crate) struct Gpu {
     pub(crate) pipelines: Pipelines,
     pub(crate) params: Buffer,
     pub(crate) stride: u32,
+    pub(crate) linear: Sampler,
+    pub(crate) nearest: Sampler,
     layout: BindGroupLayout,
-    linear: Sampler,
-    nearest: Sampler,
 }
 
 impl Gpu {

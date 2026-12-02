@@ -2,7 +2,7 @@ use egui::{
     Align, Align2, Area, Context, CursorIcon, FontId, Id, Order, Rect, RichText, ScrollArea, Sense,
     Ui, UiBuilder, pos2, vec2,
 };
-use smoke_settings::{PRESETS, Quality, Settings, SimulationOptions};
+use smoke_settings::{PRESETS, PRESETS_3D, Preset, Quality, Settings, SimulationOptions};
 use smoke_sim::Diagnostics;
 
 use crate::diagnostics;
@@ -19,6 +19,7 @@ pub(crate) struct PanelAction {
     pub reset_room: bool,
     pub editing: bool,
     pub vsync_changed: bool,
+    pub mode_changed: bool,
     pub options_changed: bool,
 }
 
@@ -80,7 +81,8 @@ pub(crate) fn panel(
 }
 
 fn panel_body(ui: &mut Ui, state: PanelState<'_>) -> PanelAction {
-    let (close, toggle_diag) = heading(ui, state.pacing.fps(), *state.show_diagnostics);
+    let is_3d = state.options.use_volumetric();
+    let (close, toggle_diag) = heading(ui, is_3d, state.pacing.fps(), *state.show_diagnostics);
     if toggle_diag {
         *state.show_diagnostics = !*state.show_diagnostics;
     }
@@ -88,7 +90,7 @@ fn panel_body(ui: &mut Ui, state: PanelState<'_>) -> PanelAction {
     if *state.show_diagnostics {
         diagnostics::show(ui, state.pacing, state.diagnostics, state.present_label);
     }
-    preset_bar(ui, state.settings);
+    preset_bar(ui, state.settings, is_3d);
     ui.add_space(6.0);
     let mut action = PanelAction {
         close,
@@ -118,14 +120,15 @@ fn panel_layout(rect: Rect) -> (egui::Pos2, Align2, f32, f32) {
     }
 }
 
-fn heading(ui: &mut Ui, fps: Option<u32>, diag_open: bool) -> (bool, bool) {
+fn heading(ui: &mut Ui, is_3d: bool, fps: Option<u32>, diag_open: bool) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let center = rect.center().y;
     let title_font = FontId::new(21.0, heading_family(ui.ctx()));
+    let heading_text = if is_3d { "Incense 3D" } else { "Incense" };
     let title = ui.painter().text(
         pos2(rect.left(), center),
         Align2::LEFT_CENTER,
-        "Incense",
+        heading_text,
         title_font,
         TEXT,
     );
@@ -174,10 +177,11 @@ fn heading(ui: &mut Ui, fps: Option<u32>, diag_open: bool) -> (bool, bool) {
     (closed, fps_resp.clicked())
 }
 
-fn preset_bar(ui: &mut Ui, settings: &mut Settings) {
+fn preset_bar(ui: &mut Ui, settings: &mut Settings, is_3d: bool) {
+    let list: &[Preset] = if is_3d { &PRESETS_3D } else { &PRESETS };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-        for preset in PRESETS {
+        for preset in list {
             let active = *settings == preset.settings;
             if pill(ui, preset.name, active).clicked() {
                 *settings = preset.settings;
@@ -223,6 +227,10 @@ fn controls(ui: &mut Ui, settings: &mut Settings) -> bool {
 
 fn engine_section(ui: &mut Ui, state: PanelState<'_>, action: &mut PanelAction) {
     let strict = state.options.strict_original;
+    let vol = toggle(ui, "3D volumetric", &mut state.options.volumetric, !strict);
+    action.mode_changed = vol.changed();
+    action.options_changed |= vol.changed();
+    action.editing |= vol.has_focus();
     let enh = toggle(ui, "Enhanced solver", &mut state.options.enhanced, !strict);
     action.options_changed |= enh.changed();
     action.editing |= enh.has_focus();

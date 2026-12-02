@@ -17,7 +17,7 @@ mod widgets;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match launch::run() {
+    match launch::run(false) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Incense: {error}");

@@ -3,18 +3,18 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use egui::ViewportBuilder;
-use smoke_settings::{Settings, SimulationOptions};
+use smoke_settings::{Settings, SimulationOptions, find_preset};
 use smoke_sim::RoomImage;
 
 use crate::app::Incense;
 use crate::icons::app_icon;
-use crate::profile::{Profile, Store};
+use crate::profile::{Profile, Store, adapt_preset_on_mode_switch};
 use crate::scene::{Backend, create_graphics, decode_room_file};
 
 const HELP: &str = "Incense\n\
-    Usage: smoke [--fullscreen | --windowed] [--vsync | --no-vsync]\n  \
-    [--classic | --enhanced] [--quality standard|fine|ultra] [--strict-original]\n  \
-    [--photo PATH] [--black-background | --transparent-background]\n  \
+    Usage: smoke[-3d] [--3d | --2d] [--preset NAME] [--fullscreen | --windowed]\n  \
+    [--vsync | --no-vsync] [--classic | --enhanced] [--quality standard|fine|ultra]\n  \
+    [--strict-original] [--photo PATH] [--black-background | --transparent-background]\n  \
     [--backend dx12|vulkan] [--paused] [--no-save] [--fixedstep] [--simto SECONDS]\n  \
     [--SETTING VALUE ...]\n\
     Controls accept normalized values from 0 to 1. Example: --room-light 0.82.\n\
@@ -25,6 +25,7 @@ const HELP: &str = "Incense\n\
 pub(crate) struct Launch {
     pub settings: Settings,
     pub simulation: SimulationOptions,
+    pub default_volumetric: bool,
     pub fullscreen: Option<bool>,
     pub vsync: Option<bool>,
     pub paused: bool,
@@ -37,13 +38,19 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    fn parse(args: impl IntoIterator<Item = String>, profile: &Profile) -> Result<Self, String> {
+    fn parse(
+        args: impl IntoIterator<Item = String>,
+        profile: &Profile,
+        default_volumetric: bool,
+    ) -> Result<Self, String> {
         let mut simulation = SimulationOptions::default();
+        simulation.volumetric = profile.volumetric;
         simulation.enhanced = profile.enhanced;
         simulation.quality = profile.quality;
         let mut launch = Self {
             settings: profile.settings,
             simulation,
+            default_volumetric,
             ..Self::default()
         };
         let mut args = args.into_iter().peekable();
@@ -83,6 +90,14 @@ impl Launch {
             "fixedstep" => self.fixed_step = true,
             "no-save" => self.no_save = true,
             "strict-original" => self.simulation.strict_original = true,
+            "3d" | "volumetric" => {
+                self.simulation.volumetric = true;
+                adapt_preset_on_mode_switch(&mut self.settings, true);
+            }
+            "2d" => {
+                self.simulation.volumetric = false;
+                adapt_preset_on_mode_switch(&mut self.settings, false);
+            }
             "classic" => self.simulation.enhanced = false,
             "enhanced" => self.simulation.enhanced = true,
             "black-background" | "black" => self.simulation.black_background = true,
@@ -96,6 +111,11 @@ impl Launch {
     fn apply(&mut self, name: &str, value: &str) -> Result<(), String> {
         match name {
             "backend" => self.backend = Some(value.parse()?),
+            "preset" => {
+                let preset = find_preset(value, self.simulation.volumetric)
+                    .ok_or_else(|| format!("Unknown preset {value:?}."))?;
+                self.settings = preset.settings;
+            }
             "vsync" => self.vsync = Some(parse_switch(name, value)?),
             "fullscreen" => self.fullscreen = Some(parse_switch(name, value)?),
             "fixedstep" => self.fixed_step = parse_switch(name, value)?,
@@ -145,19 +165,25 @@ fn parse_unit(name: &str, value: &str) -> Result<f32, String> {
         .ok_or_else(|| format!("--{name} expects a number between 0 and 1"))
 }
 
-pub(crate) fn run() -> Result<(), Box<dyn Error>> {
+pub(crate) fn run(default_volumetric: bool) -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("{HELP}");
         return Ok(());
     }
     if args.as_slice() == ["--version"] {
-        println!("Incense {}", env!("CARGO_PKG_VERSION"));
+        let name = if default_volumetric { "Incense 3D" } else { "Incense" };
+        println!("{name} {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let path = Store::path()?;
-    let profile = Profile::load(&path);
-    let launch = Launch::parse(args, &profile)?;
+    let path = Store::path(default_volumetric)?;
+    let profile = Profile::load(&path, default_volumetric);
+    let launch = Launch::parse(args, &profile, default_volumetric)?;
+    let title = if launch.simulation.use_volumetric() {
+        "Incense 3D"
+    } else {
+        "Incense"
+    };
     let (graphics, uncapped_mode) = create_graphics(launch.backend)?;
     let viewport = ViewportBuilder::default()
         .with_inner_size([1280.0, 720.0])
@@ -175,7 +201,7 @@ pub(crate) fn run() -> Result<(), Box<dyn Error>> {
         .then(|| Store::new(path, profile.clone()))
         .transpose()?;
     eframe::run_native(
-        "Incense",
+        title,
         options,
         Box::new(move |context| {
             Ok(Box::new(Incense::new(

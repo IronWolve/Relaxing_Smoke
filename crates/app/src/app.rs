@@ -3,14 +3,14 @@ use std::time::{Duration, Instant};
 
 use eframe::{App, CreationContext, Frame, wgpu::PresentMode};
 use egui::{Context, CursorIcon, Id, Rect, Ui, ViewportCommand};
-use smoke_settings::{Quality, Settings, SimulationOptions};
+use smoke_settings::{Settings, SimulationOptions};
 use smoke_sim::{Diagnostics, GlassRects, RoomImage};
 
 use crate::controls::{self, PanelState};
 use crate::input::{Keys, SceneInput, dropped_room, glass_rects, scene_pointer, user_active};
 use crate::launch::Launch;
 use crate::pacing::{Advance, Pacing};
-use crate::profile::{Profile, Store};
+use crate::profile::{Profile, Store, adapt_preset_on_mode_switch};
 use crate::scene::SceneSubmission;
 use crate::{scene, theme, toolbar};
 
@@ -20,6 +20,7 @@ const FULLSCREEN_GUARD: Duration = Duration::from_millis(500);
 pub(crate) struct Incense {
     settings: Settings,
     options: SimulationOptions,
+    default_volumetric: bool,
     profile: Profile,
     store: Option<Store>,
     pacing: Pacing,
@@ -67,6 +68,7 @@ impl Incense {
         Ok(Self {
             settings,
             options: launch.simulation,
+            default_volumetric: launch.default_volumetric,
             profile,
             store,
             pacing: Pacing::new(now),
@@ -212,32 +214,29 @@ impl Incense {
             },
         );
         let editing = out.action.editing;
-        self.apply_panel_action(before, out.action);
+        self.apply_panel_action(context, before, out.action);
         (editing, out.rect)
     }
 
-    fn apply_panel_action(&mut self, before: Settings, action: controls::PanelAction) {
+    fn apply_panel_action(&mut self, context: &Context, before: Settings, action: controls::PanelAction) {
         if action.reset {
-            self.settings = Settings::default();
-            self.profile.settings = self.settings;
-            self.vsync = true;
-            self.profile.vsync = true;
-            self.options.enhanced = true;
-            self.options.quality = Quality::Standard;
-            self.options.black_background = false;
-            self.profile.enhanced = true;
-            self.profile.quality = Quality::Standard;
+            self.profile.reset_defaults(
+                self.default_volumetric, &mut self.settings, &mut self.options, &mut self.vsync,
+            );
             self.source_anchor = None;
-            if self.custom_room
-                && let Ok(room) = scene::default_room()
-            {
-                self.pending_room = Some(Arc::new(room));
-                self.custom_room = false;
+            if self.custom_room {
+                self.restore_default_room();
             }
+            self.sync_title(context);
         } else {
+            if action.mode_changed {
+                adapt_preset_on_mode_switch(&mut self.settings, self.options.volumetric);
+                self.sync_title(context);
+            }
             self.profile.record_controls(before, self.settings);
         }
         if action.options_changed {
+            self.profile.volumetric = self.options.volumetric;
             self.profile.enhanced = self.options.enhanced;
             self.profile.quality = self.options.quality;
         }
@@ -247,15 +246,24 @@ impl Incense {
         if action.reset_source {
             self.source_anchor = None;
         }
-        if action.reset_room
-            && let Ok(room) = scene::default_room()
-        {
-            self.pending_room = Some(Arc::new(room));
-            self.custom_room = false;
+        if action.reset_room {
+            self.restore_default_room();
         }
         if action.close {
             self.panel_open = false;
         }
+    }
+
+    fn restore_default_room(&mut self) {
+        if let Ok(room) = scene::default_room() {
+            self.pending_room = Some(Arc::new(room));
+            self.custom_room = false;
+        }
+    }
+
+    fn sync_title(&self, context: &Context) {
+        let title = if self.options.use_volumetric() { "Incense 3D" } else { "Incense" };
+        context.send_viewport_cmd(ViewportCommand::Title(title.to_owned()));
     }
 
     fn present_label(&self) -> &'static str {
@@ -276,12 +284,8 @@ impl Incense {
                 self.pacing.sync_to_latest();
             }
         }
-        let mut advance = self.pacing.tick(
-            now,
-            monitor_hz,
-            self.vsync,
-            self.paused || self.pending_steps > 0,
-        );
+        let mut advance =
+            self.pacing.tick(now, monitor_hz, self.vsync, self.paused || self.pending_steps > 0);
         if self.pending_steps > 0 {
             advance.steps = self.pending_steps.min(8);
             self.pending_steps -= advance.steps;
