@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-app"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "eframe",
  "egui",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-capture"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "image",
  "pollster",
@@ -2206,11 +2206,11 @@ dependencies = [
 
 [[package]]
 name = "smoke-settings"
-version = "0.1.0"
+version = "1.0.1"
 
 [[package]]
 name = "smoke-sim"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "bytemuck",
  "smoke-settings",

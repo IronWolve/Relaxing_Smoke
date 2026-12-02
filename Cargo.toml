@@ -3,12 +3,12 @@ resolver = "3"
 members = ["crates/settings", "crates/sim", "crates/app", "crates/capture"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
-# Exact pins; reasons for any older pin go in the plan. Checked 2026-12-01.
+# Exact dependency version pins.
 [workspace.dependencies]
 smoke-settings = { path = "crates/settings" }
 smoke-sim = { path = "crates/sim" }

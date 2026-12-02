@@ -20,7 +20,7 @@ fn main() -> ExitCode {
     match launch::run(true) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Incense 3D: {error}");
+            eprintln!("Relaxing_Smoke 3D: {error}");
             ExitCode::FAILURE
         }
     }

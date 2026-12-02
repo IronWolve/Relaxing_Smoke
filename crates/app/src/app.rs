@@ -17,7 +17,7 @@ use crate::{scene, theme, toolbar};
 const IDLE: Duration = Duration::from_millis(1800);
 const FULLSCREEN_GUARD: Duration = Duration::from_millis(500);
 
-pub(crate) struct Incense {
+pub(crate) struct SmokeApp {
     settings: Settings,
     options: SimulationOptions,
     default_volumetric: bool,
@@ -46,7 +46,7 @@ pub(crate) struct Incense {
     last_viewport: (Option<Rect>, Option<Rect>, Option<bool>),
 }
 
-impl Incense {
+impl SmokeApp {
     pub(crate) fn new(
         context: &CreationContext<'_>,
         mut launch: Launch,
@@ -262,7 +262,7 @@ impl Incense {
     }
 
     fn sync_title(&self, context: &Context) {
-        let title = if self.options.use_volumetric() { "Incense 3D" } else { "Incense" };
+        let title = if self.options.use_volumetric() { "Relaxing Smoke 3D" } else { "Relaxing Smoke" };
         context.send_viewport_cmd(ViewportCommand::Title(title.to_owned()));
     }
 
@@ -333,7 +333,7 @@ impl Incense {
     }
 }
 
-impl App for Incense {
+impl App for SmokeApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
         let context = ui.ctx().clone();
         let rect = context.viewport_rect();
@@ -391,10 +391,6 @@ impl App for Incense {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.options.transparent_background {
-            [0.0; 4]
-        } else {
-            theme::BACKGROUND.to_normalized_gamma_f32()
-        }
+        if self.options.transparent_background { [0.0; 4] } else { theme::BACKGROUND.to_normalized_gamma_f32() }
     }
 }

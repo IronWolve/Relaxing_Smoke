@@ -6,12 +6,12 @@ use egui::ViewportBuilder;
 use smoke_settings::{Settings, SimulationOptions, find_preset};
 use smoke_sim::RoomImage;
 
-use crate::app::Incense;
+use crate::app::SmokeApp;
 use crate::icons::app_icon;
 use crate::profile::{Profile, Store, adapt_preset_on_mode_switch};
 use crate::scene::{Backend, create_graphics, decode_room_file};
 
-const HELP: &str = "Incense\n\
+const HELP: &str = "Relaxing_Smoke\n\
     Usage: smoke[-3d] [--3d | --2d] [--preset NAME] [--fullscreen | --windowed]\n  \
     [--vsync | --no-vsync] [--classic | --enhanced] [--quality standard|fine|ultra]\n  \
     [--strict-original] [--photo PATH] [--black-background | --transparent-background]\n  \
@@ -172,7 +172,11 @@ pub(crate) fn run(default_volumetric: bool) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.as_slice() == ["--version"] {
-        let name = if default_volumetric { "Incense 3D" } else { "Incense" };
+        let name = if default_volumetric {
+            "Relaxing_Smoke 3D"
+        } else {
+            "Relaxing_Smoke"
+        };
         println!("{name} {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
@@ -180,9 +184,9 @@ pub(crate) fn run(default_volumetric: bool) -> Result<(), Box<dyn Error>> {
     let profile = Profile::load(&path, default_volumetric);
     let launch = Launch::parse(args, &profile, default_volumetric)?;
     let title = if launch.simulation.use_volumetric() {
-        "Incense 3D"
+        "Relaxing Smoke 3D"
     } else {
-        "Incense"
+        "Relaxing Smoke"
     };
     let (graphics, uncapped_mode) = create_graphics(launch.backend)?;
     let viewport = ViewportBuilder::default()
@@ -204,7 +208,7 @@ pub(crate) fn run(default_volumetric: bool) -> Result<(), Box<dyn Error>> {
         title,
         options,
         Box::new(move |context| {
-            Ok(Box::new(Incense::new(
+            Ok(Box::new(SmokeApp::new(
                 context,
                 launch,
                 profile,

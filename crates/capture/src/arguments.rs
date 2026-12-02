@@ -8,7 +8,7 @@ pub const HELP: &str = "Usage: smoke-capture --output FILE.png [--size 1280x720]
     --3d | --2d              Choose 3D volumetric or 2D sheet mode
     --preset NAME            Apply a named 2D or 3D preset
     --strict-original        Use the original display reconstruction and solver
-    --classic                Use the phase-one solver with cubic display
+    --classic                Use the baseline 2D solver with cubic display
     --quality standard|fine|ultra  Choose simulation grid quality
     --black-background       Composite smoke onto black
     --transparent-background Save smoke as straight-alpha PNG

@@ -123,20 +123,24 @@ fn panel_layout(rect: Rect) -> (egui::Pos2, Align2, f32, f32) {
 fn heading(ui: &mut Ui, is_3d: bool, fps: Option<u32>, diag_open: bool) -> (bool, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
     let center = rect.center().y;
-    let title_font = FontId::new(21.0, heading_family(ui.ctx()));
-    let heading_text = if is_3d { "Incense 3D" } else { "Incense" };
+    let title_font = FontId::new(16.0, heading_family(ui.ctx()));
+    let badge = if is_3d {
+        concat!("3D · v", env!("CARGO_PKG_VERSION"))
+    } else {
+        concat!("v", env!("CARGO_PKG_VERSION"))
+    };
     let title = ui.painter().text(
         pos2(rect.left(), center),
         Align2::LEFT_CENTER,
-        heading_text,
+        "Relaxing Smoke",
         title_font,
         TEXT,
     );
     ui.painter().text(
-        pos2(title.right() + 6.0, center),
+        pos2(title.right() + 6.0, center + 1.0),
         Align2::LEFT_CENTER,
-        "v0.0.51",
-        FontId::proportional(11.0),
+        badge,
+        FontId::proportional(10.5),
         VERSION,
     );
     let mut fps_buf = [0_u8; 16];

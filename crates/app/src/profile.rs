@@ -73,7 +73,7 @@ impl Profile {
     }
 
     fn serialize(&self) -> String {
-        let mut text = String::from("# Incense settings\n");
+        let mut text = String::from("# Relaxing_Smoke settings\n");
         for name in CONTROL_NAMES {
             if let Some(value) = self.settings.value(name) {
                 let _ = writeln!(text, "{name}={value}");
